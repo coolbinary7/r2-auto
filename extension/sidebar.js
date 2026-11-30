@@ -18,7 +18,7 @@ const DEFAULTS = {
   fixYears: true
 };
 
-const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc'];
+const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc'];
 const LABELS = { isrc: 'ISRC (audio)', snippets: 'durées des snippets', title: 'titre', artist: 'artiste', feats: 'featurings', date: 'date', writers: 'auteurs', producers: 'producteurs', mix: 'mix & master', duration: 'durée' };
 
 function readJob() {
@@ -39,6 +39,7 @@ function readJob() {
     director: $('#f_videoDirector').value.trim(), videoProducer: $('#f_videoProducer').value.trim(),
     videoIsrc: $('#f_videoIsrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     isrcAuto: $('#f_isrcAuto').checked,
+    isrc: $('#f_isrcAuto').checked ? '' : $('#f_isrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     tracks: $('#f_mode').value === 'album' ? currentTracks : undefined,
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
     toConfirm: currentConfirm,
@@ -67,6 +68,8 @@ function showJob(j) {
   $('#f_srcIsrc').value = j.srcIsrc || '';
   showMode();
   $('#f_isrcAuto').checked = j.isrcAuto !== false;
+  $('#f_isrc').value = j.isrc || '';
+  syncIsrcBox();
   currentConfirm = (j.toConfirm || []).filter(k => !(['snippet', 'video'].includes(j.mode) && ['writers', 'producers', 'mix', 'title', 'feats'].includes(k)));
   currentExtra = j.extra || {};
   const ids = { title: 'f_title', artist: 'f_artist', feats: 'f_feats', date: 'f_date', writers: 'f_writers', producers: 'f_producers', mix: 'f_mix', duration: 'f_duration' };
@@ -146,7 +149,7 @@ $('#parse').addEventListener('click', async () => {
     srcIsrc: p.audioIsrc ? p.audioIsrc : (p.mode === 'snippet' && p.isrc) ? p.isrc : keep.srcIsrc,
     director: p.videoDirector || '', videoProducer: p.videoProducer || '', videoIsrc: p.videoIsrc || '',
     videoCategory: p.videoCategory || keep.videoCategory || 'Official Music Video', videoVersion: versionOfCat(p.videoCategory || keep.videoCategory || 'Official Music Video'),
-    isrcAuto: p.isrcAuto, toConfirm: p.toConfirm,
+    isrcAuto: p.isrcAuto, isrc: p.isrc || '', toConfirm: p.toConfirm,
     extra: { territory: p.territory, upc: p.upc, label: p.label }
   };
   showJob(job);
@@ -251,6 +254,7 @@ browser.storage.onChanged.addListener((ch) => { if (ch[STATE]) showState(ch[STAT
 async function sendCmd(name) {
   await save();
   const j = readJob();
+  if (!['album', 'snippet', 'video'].includes(j.mode) && j.isrcAuto === false && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.isrc || '')) { $('#runMsg').textContent = 'ISRC fourni manquant ou invalide (12 caractères, ex. GB2DY2614999) : saisis-le ou recoche « ISRC à générer ».'; return; }
   if (j.mode === 'album') {
     const probs = R2Parse.albumProblems(j);
     if (probs.length) { drawTracks(); $('#runMsg').textContent = 'Album pas prêt : ' + probs.map(p => (p.track ? 'piste ' + p.track + ' : ' : '') + p.msg).join(' ; ') + '.'; return; }
@@ -387,3 +391,9 @@ function drawTracks() {
 }
 function esc2(t) { return String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 $('#addTrack').addEventListener('click', () => { currentTracks.push({ title: '', version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: '', duration: '', genre: '' }); save(); drawTracks(); const ins = document.querySelectorAll('#tracks .trk input[data-k=title]'); if (ins.length) ins[ins.length - 1].focus(); });
+
+// ISRC fourni pour un single : le champ apparaît quand « ISRC à générer » est décoché
+function syncIsrcBox() { const b = $('#isrcGivenBox'); if (b) b.hidden = $('#f_isrcAuto').checked || $('#f_mode').value === 'album' || $('#f_mode').value === 'snippet' || $('#f_mode').value === 'video'; }
+$('#f_isrcAuto').addEventListener('change', () => { syncIsrcBox(); save(); });
+$('#f_mode').addEventListener('change', syncIsrcBox);
+syncIsrcBox();

@@ -109,8 +109,10 @@
     } else if (field === 'videoCategory') {
       out.videoCategory = videoCategoryOf(value);
     } else if (field === 'isrc') {
-      out.isrcAuto = /generer|generate|auto|a creer|nouveau/.test(norm(value)) || !/[A-Z]{2}[A-Z0-9]{3}\d{7}/i.test(value);
-      const m = value.match(/[A-Z]{2}-?[A-Z0-9]{3}-?\d{2}-?\d{5}/i); if (m && !out.isrcAuto) out.isrc = m[0].replace(/-/g, '').toUpperCase();
+      // ISRC fourni (avec ou sans tirets/espaces : GB-2DY-26-14999, GB2DY2614999) ou à générer
+      const m = value.match(/[A-Z]{2}[\s-]?[A-Z0-9]{3}[\s-]?\d{2}[\s-]?\d{5}/i);
+      out.isrcAuto = !m || /generer|generate|a creer|nouveau/.test(norm(value));
+      if (m && !out.isrcAuto) out.isrc = m[0].replace(/[\s-]/g, '').toUpperCase();
     } else if (field === 'duration') {
       const m = value.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
       if (m && !out.duration) out.duration = m[3] !== undefined ? `${+m[1]}:${m[2]}:${m[3]}` : `0:${pad(+m[1])}:${m[2]}`;
