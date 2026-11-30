@@ -8,7 +8,7 @@
   if (window.__r2auto) return;
   window.__r2auto = true;
 
-  const VERSION = '0.9.5';
+  const VERSION = (() => { try { return browser.runtime.getManifest().version; } catch (e) { return '?'; } })();
   // Un seul bandeau : après une mise à jour (« Actualiser ») l'ancienne copie du script reste dans la page.
   // La plus récente prend la main, les anciennes se retirent d'elles-mêmes.
   const GEN = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
