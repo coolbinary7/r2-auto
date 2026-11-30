@@ -8,7 +8,7 @@
   if (window.__r2auto) return;
   window.__r2auto = true;
 
-  const VERSION = '0.9.2';
+  const VERSION = '0.9.3';
   const JOB = 'r2job', SET = 'r2settings', STATE = 'r2state', PROJ = 'r2projects', CMD = 'r2cmd';
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’‘`]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1075,7 +1075,11 @@
           const f = await waitFor(() => { const e = $id('isrc_resource_id'); return e && visible(e) && !e.disabled ? e : null; }, 4000);
           if (f) { setText(f, given); await sleep(300); log('ISRC fourni : ' + given); }
           else notes.push(`ISRC ${given} à saisir à la main (champ ISRC/ID bloqué)`);
-          const y = $id('year'); if (y && visible(y) && !y.disabled && !y.value.trim()) { setText(y, (job.date || '').slice(0, 4) || String(new Date().getFullYear())); await sleep(200); }
+          // Code/Year = l'année codée DANS l'ISRC (FR9W1 18 33625 → 2018), pas la date de sortie : sinon R2 refuse (enregistrement du 30/11)
+          const yy = +given.slice(5, 7), cy = new Date().getFullYear() % 100;
+          const isrcYear = String(yy <= cy + 1 ? 2000 + yy : 1900 + yy);
+          const y = $id('year');
+          if (y && visible(y) && !y.disabled && y.value.trim() !== isrcYear) { setText(y, isrcYear); await sleep(250); log(`Code/Year : ${isrcYear} (année de l’ISRC)`); }
         }
       } else if (job.isrcAuto !== false && third) {
         check(third, true);
