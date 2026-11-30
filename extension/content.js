@@ -8,7 +8,20 @@
   if (window.__r2auto) return;
   window.__r2auto = true;
 
-  const VERSION = '0.9.4';
+  const VERSION = '0.9.5';
+  // Un seul bandeau : après une mise à jour (« Actualiser ») l'ancienne copie du script reste dans la page.
+  // La plus récente prend la main, les anciennes se retirent d'elles-mêmes.
+  const GEN = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+  document.documentElement.setAttribute('data-r2auto-gen', GEN);
+  document.querySelectorAll('#r2auto-host').forEach(h => h.remove());
+  let dead = false;
+  function alive() {
+    if (dead) return false;
+    let ok = document.documentElement.getAttribute('data-r2auto-gen') === GEN;
+    try { void browser.runtime.getURL(''); } catch (e) { ok = false; } // copie orpheline après une mise à jour
+    if (!ok) { dead = true; try { mo && mo.disconnect(); } catch (e) { /* rien */ } try { if (host) host.remove(); } catch (e) { /* rien */ } }
+    return ok;
+  }
   const JOB = 'r2job', SET = 'r2settings', STATE = 'r2state', PROJ = 'r2projects', CMD = 'r2cmd';
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’‘`]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1914,7 +1927,9 @@
     host.style.left = x + 'px'; host.style.top = y + 'px'; host.style.right = 'auto';
   }
   function render() {
+    if (!alive()) return;
     if (!host || !host.isConnected) {
+      document.querySelectorAll('#r2auto-host').forEach(h => h.remove());
       host = document.createElement('div');
       host.id = 'r2auto-host';
       host.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483647;';
@@ -2063,6 +2078,7 @@
 
   // Commandes envoyées par le panneau (« Lancer dans R2 »)
   browser.storage.onChanged.addListener((ch) => {
+    if (!alive()) return;
     if (ch[JOB] && ch[JOB].newValue) { ui.jobTitle = ch[JOB].newValue.title || ''; if (!ui.busy) render(); }
     if (ch[STATE] && ch[STATE].newValue && !ui.busy) { ui.run = ch[STATE].newValue.run || null; render(); }
     if (ch[CMD] && ch[CMD].newValue && document.visibilityState === 'visible') {
@@ -2073,8 +2089,8 @@
 
   // Suivre l'écran affiché
   let timer = null;
-  const mo = new MutationObserver(() => {
-    if (ui.busy) return;
+  var mo = new MutationObserver(() => {
+    if (!alive() || ui.busy) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       const s = screen();
@@ -2084,6 +2100,8 @@
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
   ui.screen = screen();
   render();
+  // fenêtre redimensionnée : le bandeau reste visible
+  window.addEventListener('resize', () => { if (!alive() || !host || !host.style.left) return; const r = host.getBoundingClientRect(); placeHost(r.left, r.top); });
   browser.storage.local.get([JOB, STATE]).then(d => {
     ui.jobTitle = (d[JOB] || {}).title || '';
     ui.run = (d[STATE] || {}).run || null;
