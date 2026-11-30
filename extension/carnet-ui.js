@@ -40,6 +40,9 @@
     $('#cMain').checked = C.defaults.mainLevee !== false;
     $('#cLearn').checked = C.defaults.learn !== false;
     $('#cGenre').value = C.defaults.genre || '';
+    $('#cLost').hidden = C.people.length > 0;
+    const at = (await browser.storage.local.get('r2auto-carnet-backupAt'))['r2auto-carnet-backupAt'];
+    $('#cBackup').textContent = at ? `Sauvegarde automatique : ${new Date(at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} (Téléchargements › Auto-R2 › carnet-sauvegarde.json).` : 'Sauvegarde automatique dans Téléchargements › Auto-R2 dès que le carnet change.';
     draw();
   }
   $('#cMain').addEventListener('change', () => { C.defaults.mainLevee = $('#cMain').checked; persist(); });
@@ -70,7 +73,7 @@
     } catch (err) { msg('Import impossible : ' + (err.message || err), false); }
   });
   // le carnet peut changer pendant un lancement (apprentissage) : on se resynchronise
-  browser.storage.onChanged.addListener((ch) => { if (ch[R2Carnet.KEY] && document.activeElement && !document.activeElement.closest('#carnetCard')) init(); });
+  browser.storage.onChanged.addListener((ch) => { if ((ch[R2Carnet.KEY] || ch['r2auto-carnet-backupAt']) && document.activeElement && !document.activeElement.closest('#carnetCard')) init(); });
   // exposé au reste du panneau (genre / alias à l'analyse du mail)
   window.carnetNow = () => C;
   init();

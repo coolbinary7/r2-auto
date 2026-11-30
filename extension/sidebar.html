@@ -99,6 +99,7 @@
   <details class="card" id="carnetCard">
     <summary>📒 Mon carnet (artistes, Party ID, réglages)</summary>
     <p class="hint">Les artistes et contributeurs avec qui tu travailles le plus. Avec leur <b>Party ID</b> (Identify), l’extension choisit toute seule la bonne fiche dans Identify : plus de pause. Un alias (ex. « Natou ») renvoie à la fiche. Le <b>projet R2</b> sert à ouvrir le bon projet automatiquement.</p>
+    <div id="cLost" class="warn" hidden>Carnet vide. Si tu en avais un, Firefox l’a sans doute effacé en se fermant (extension « temporaire ») : clique <b>⬆️ Importer</b> ci-dessous et choisis <b>Téléchargements › Auto-R2 › carnet-sauvegarde.json</b> (sauvegarde automatique).</div>
     <label class="chk"><input id="cMain" type="checkbox"> <b>Main levée</b> : sélectionner seul dans Identify les personnes du carnet</label>
     <label class="chk"><input id="cLearn" type="checkbox"> Apprendre : quand je choisis quelqu’un à la main dans Identify, l’ajouter au carnet</label>
     <label>Genre par défaut <small>(si le mail n’en donne pas)</small><input id="cGenre" placeholder="ex. Hip Hop/Rap"></label>
@@ -110,6 +111,10 @@
       <label class="file" style="margin-top:8px">⬆️ Importer<input id="cImport" type="file" accept=".json,application/json"></label>
     </div>
     <span id="cMsg" class="msg"></span>
+    <p class="hint" id="cBackup"></p>
+    <details class="hint"><summary>Garder le carnet même quand Firefox redémarre</summary>
+      Firefox efface les données d’une extension temporaire quand il se ferme. Pour l’en empêcher, une seule fois : tape <code>about:config</code> dans la barre d’adresse, accepte l’avertissement, puis passe à <b>true</b> ces deux réglages (double-clic) : <code>extensions.webextensions.keepStorageOnUninstall</code> et <code>extensions.webextensions.keepUuidOnUninstall</code>. Même sans ça, l’extension garde une copie dans Téléchargements › Auto-R2.
+    </details>
     <p class="hint">Exporter crée un fichier .json avec tout le carnet et les réglages : sur un autre PC, installe Auto R2 puis « Importer » ce fichier. L’import complète le carnet existant sans rien effacer.</p>
   </details>
 
