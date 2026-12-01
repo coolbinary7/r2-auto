@@ -8,6 +8,9 @@
   const WANT = 'r2auto-idwant', RES = 'r2auto-idres', PICK = 'r2auto-idpicked';
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  // comparaison des noms : sans accents, sans ponctuation, sans espaces superflus
+  const key = (t) => norm(t).replace(/[^a-z0-9]+/g, ' ').trim();
+  const nameOk = (found, want) => { const f = key(found); return !!f && (want.names || [want.name]).some(n => key(n) === f); };
   const vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const selects = () => [...document.querySelectorAll('button, a')].filter(b => vis(b) && b.textContent.trim() === 'Select');
   const query = () => new URLSearchParams(location.search).get('query') || '';
@@ -71,17 +74,31 @@
       // sur la fiche de la personne
       if (pageParty() === want.partyId) {
         const b = await waitSel(6000);
-        if (b) { auto = true; await report(want, true, 'fiche ouverte, Select cliqué'); click(b); return; }
+        if (b) {
+          const heads = [...document.querySelectorAll('h1,h2,h3,h4,h5,.party-name,[class*="partyName"],[class*="party-name"]')].map(h => h.textContent.trim()).filter(Boolean);
+          const hit = heads.find(h => nameOk(h, want));
+          if (!hit) { await report(want, false, `la fiche ${want.partyId} ne porte pas le nom « ${want.name} » (${heads.slice(0, 2).join(' / ') || 'nom illisible'}) : choisis à la main`); return; }
+          auto = true; await report(want, true, 'fiche ouverte, nom et Party ID vérifiés'); click(b); return;
+        }
       }
       // dans les résultats de recherche
       const b0 = await waitSel(8000);
       if (b0 || /search/.test(location.pathname)) {
         await sleep(600);
-        const hit = selects().find(b => partyOfRow(rowOf(b)) === want.partyId);
-        if (hit) { auto = true; await report(want, true, 'trouvé dans les résultats'); click(hit); return; }
+        const same = selects().filter(b => partyOfRow(rowOf(b)) === want.partyId);
+        const hit = same.find(b => nameOk(nameOfRow(rowOf(b)), want));
+        if (hit) { auto = true; await report(want, true, 'Party ID et nom vérifiés dans les résultats'); click(hit); return; }
+        if (same.length) { await report(want, false, `Party ID ${want.partyId} trouvé, mais au nom de « ${nameOfRow(rowOf(same[0]))} » et non « ${want.name} » : choisis à la main`); return; }
         if (!done.includes('search')) {
           sessionStorage.setItem('r2auto-tried-' + want.id, done + 'search');
-          if (typeSearch(want.partyId)) { await sleep(2500); const h2 = selects().find(b => partyOfRow(rowOf(b)) === want.partyId) || (selects().length === 1 ? selects()[0] : null); if (h2) { auto = true; await report(want, true, 'trouvé par le Party ID'); click(h2); return; } }
+          // jamais « le seul résultat » sans Party ID confirmé
+          if (typeSearch(want.partyId)) {
+            await sleep(2500);
+            const s2 = selects().filter(b => partyOfRow(rowOf(b)) === want.partyId);
+            const h2 = s2.find(b => nameOk(nameOfRow(rowOf(b)), want));
+            if (h2) { auto = true; await report(want, true, 'trouvé par le Party ID, nom vérifié'); click(h2); return; }
+            if (s2.length) { await report(want, false, `Party ID ${want.partyId} au nom de « ${nameOfRow(rowOf(s2[0]))} » et non « ${want.name} » : choisis à la main`); return; }
+          }
         }
         if (!done.includes('open')) {
           // dernier essai : ouvrir directement la fiche, en gardant les paramètres de la fenêtre R2

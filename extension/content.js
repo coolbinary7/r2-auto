@@ -118,6 +118,10 @@
     const inBox = box ? [...box.querySelectorAll('div, li, td, span')].filter(e => !e.children.length) : [];
     return [...new Set([...own, ...inBox])].filter(e => visible(e) && txt(e));
   }
+  // Listes R2 (r2ComboInput). R2 peut : afficher une valeur sans l'avoir vraiment sélectionnée, garder l'option dans le DOM
+  // sans la rendre visible, ou ne rendre que les premières options d'une grande liste. On cherche donc l'option EXACTE
+  // dans le DOM, on tape le libellé pour faire filtrer R2 si elle n'y est pas, et on ne continue qu'une fois la sélection
+  // confirmée par R2 (valeur du champ + option marquée « selectedOption »). Sinon : pause, choix à la main.
   async function setCombo(id, wanted, label, { optional = false } = {}) {
     const input = await waitFor(() => { const e = $id(id); return e && visible(e) ? e : null; }, 8000);
     if (!input) {
@@ -126,12 +130,33 @@
     }
     const isRe = wanted instanceof RegExp;
     const w = isRe ? '' : norm(wanted);
-    if (isRe ? wanted.test(input.value) : norm(input.value) === w) return true;
+    let target = null; // libellé exact de l'option retenue (si ce n'est pas mot pour mot celui demandé)
+    const matches = (t) => target ? norm(t) === norm(target) : (isRe ? wanted.test(String(t || '').trim()) : norm(t) === w);
+    const allOpts = () => {
+      const own = [...document.querySelectorAll(`[id^="${id}_option_"]`)];
+      const box = $id(id + '_options');
+      const inBox = box ? [...box.querySelectorAll('div, li, td, span')].filter(e => !e.children.length) : [];
+      return [...new Set([...own, ...inBox])].filter(e => txt(e));
+    };
+    // R2 a-t-il validé ? valeur du champ + (si la liste est dans la page) l'option marquée sélectionnée
+    const confirmed = () => {
+      if (!matches(input.value)) return false;
+      const opts = allOpts();
+      if (!opts.length) return true;
+      const sel = opts.filter(o => /(^|\s)selectedOption(\s|$)/.test(o.className || ''));
+      return !sel.length || sel.some(o => matches(txt(o)));
+    };
+    if (confirmed()) return true;
     const pick = () => {
-      const opts = comboOptions(id);
+      const opts = allOpts();
       if (!opts.length) return null;
-      if (isRe) return opts.find(o => wanted.test(txt(o))) || 'none';
-      return opts.find(o => norm(txt(o)) === w) || opts.find(o => norm(txt(o)).startsWith(w)) || opts.find(o => norm(txt(o)).includes(w)) || 'none';
+      const exact = opts.filter(o => matches(txt(o)));
+      if (exact.length) return exact.find(o => visible(o)) || exact[0];
+      if (isRe) return 'none';
+      // pas de libellé exact : une seule option qui le contient (« Rap » → « Hip Hop/Rap »), sinon rien
+      const near = opts.filter(o => norm(txt(o)).startsWith(w));
+      const near2 = near.length ? near : opts.filter(o => norm(txt(o)).includes(w));
+      return near2.length === 1 ? near2[0] : 'none';
     };
     const mo = new MutationObserver(muts => {
       for (const m of muts) for (const n of m.addedNodes) {
@@ -142,36 +167,48 @@
     mo.observe(document.body, { childList: true, subtree: true });
     const pg = page(input);
     const arrow = $id(id + '_comboArrow');
+    const typeLabel = () => {
+      if (isRe) return;
+      try { input.focus(); } catch (e) { /* rien */ }
+      const lab = String(wanted);
+      try { input.value = ''; fire(input, 'input'); } catch (e) { /* rien */ }
+      for (const ch of lab) { input.value += ch; for (const t of ['keydown', 'keypress']) input.dispatchEvent(new KeyboardEvent(t, { key: ch, bubbles: true })); fire(input, 'input'); input.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true })); }
+      try { if (pg && typeof pg.onkeyup === 'function') pg.onkeyup.call(pg, new (page(window)).KeyboardEvent('keyup', forPage({ key: lab.slice(-1) }))); } catch (e) { /* rien */ }
+    };
     const tries = [
       ['clic', () => click(input)],
       ['focus', () => { input.dispatchEvent(new FocusEvent('focus')); input.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); }],
       ['onfocus R2', () => { if (pg && typeof pg.onfocus === 'function') pg.onfocus.call(pg, new (page(window)).FocusEvent('focus')); }],
       ['flèche', () => { if (arrow) click(arrow); }],
       ['clavier', () => { try { input.focus(); } catch (e) {} pressKey(input, 'ArrowDown'); }],
-      ['onclick R2', () => { if (pg && typeof pg.onclick === 'function') pg.onclick.call(pg, new (page(window)).MouseEvent('click', forPage({ bubbles: true }))); }]
+      ['onclick R2', () => { if (pg && typeof pg.onclick === 'function') pg.onclick.call(pg, new (page(window)).MouseEvent('click', forPage({ bubbles: true }))); }],
+      ['saisie du libellé (filtre R2)', typeLabel]
     ];
     let opt = null, how = '';
     for (const [name, t] of tries) {
       try { t(); } catch (e) { /* méthode suivante */ }
-      opt = await waitFor(pick, 1300, 120);
-      if (opt) { how = name; break; }
+      opt = await waitFor(() => { const o = pick(); return o && o !== 'none' ? o : null; }, 1300, 120) || pick();
+      if (opt && opt !== 'none') { how = name; break; }
     }
     mo.disconnect();
     if (opt && opt !== 'none') {
+      if (!matches(txt(opt))) target = txt(opt);
+      try { opt.scrollIntoView({ block: 'nearest' }); } catch (e) { /* rien */ }
       mouse(opt, 'mouseover'); mouse(opt, 'mousemove');
       await sleep(80);
       click(opt);
-      if (await waitFor(() => norm(input.value) === norm(txt(opt)) || (!isRe && norm(input.value).includes(w)), 3000)) {
-        log(`liste ${id} = ${input.value} (${how})`);
+      if (await waitFor(confirmed, 3000)) {
+        log(`liste ${id} = ${input.value} (${how}, confirmé)`);
         await sleep(300);
         return true;
       }
+      log(`liste ${id} : « ${txt(opt)} » cliqué mais R2 ne l’a pas validé`);
     }
     log(`liste ${id} : ${opt === 'none' ? '« ' + wanted + ' » absent des choix' : 'ne s’ouvre pas'}`);
     if (optional && opt === 'none') { try { pressKey(input, 'Escape'); blur(input); } catch (e) {} return false; }
     const name = label || id;
-    const r = await pause(`Choisis « ${wanted} » dans la liste « ${name} »${opt === 'none' ? ' (je ne le trouve pas tel quel)' : ''}. Je continue tout de suite après.`,
-      () => norm(input.value) === w || norm(input.value).startsWith(w));
+    target = null;
+    const r = await pause(`Choisis « ${isRe ? String(wanted).replace(/^\/\^?|\$?\/[a-z]*$/g, '') : wanted} » dans la liste « ${name} » (clique l’option elle-même). Je continue dès que R2 l’a validée.`, confirmed);
     if (r === 'stop') throw new Stop();
     say('Je continue…');
     await sleep(300);
@@ -791,7 +828,7 @@
     // main levée : on dit à la fenêtre Identify quelle fiche choisir
     const wantId = 'w' + Date.now() + Math.random().toString(36).slice(2, 6);
     const handsFree = !!(who && who.partyId && carnet.defaults.mainLevee);
-    if (handsFree) await browser.storage.local.set({ 'r2auto-idwant': { id: wantId, name, partyId: who.partyId, ts: Date.now() } });
+    if (handsFree) await browser.storage.local.set({ 'r2auto-idwant': { id: wantId, name, names: [who.name, ...(who.aliases || [])], partyId: who.partyId, ts: Date.now() } });
     else await browser.storage.local.remove('r2auto-idwant');
     // Tab : R2 retrouve la personne tout seul, ou ouvre Identify
     const field = nameInput() || inp;
@@ -808,7 +845,7 @@
     const choose = async () => {
       if (handsFree) {
         say(`Identify : sélection de ${name} (Party ID ${who.partyId})…`);
-        await browser.storage.local.set({ 'r2auto-idwant': { id: wantId, name, partyId: who.partyId, ts: Date.now() } });
+        await browser.storage.local.set({ 'r2auto-idwant': { id: wantId, name, names: [who.name, ...(who.aliases || [])], partyId: who.partyId, ts: Date.now() } });
         const t1 = Date.now();
         while (Date.now() - t1 < 30000 && identifyFrame()) {
           const res = (await browser.storage.local.get('r2auto-idres'))['r2auto-idres'];
@@ -817,15 +854,13 @@
         }
         if (!identifyFrame()) {
           log(`Identify : ${name} sélectionné automatiquement`); await sleep(900);
-          // R2 affiche le nom officiel de la fiche : s'il diffère, le carnet l'adopte (l'ancien devient un alias)
-          const got = nameInput() && nameInput().value.trim();
-          if (got && R2Carnet.norm(got) !== R2Carnet.norm(name)) {
-            const c2 = await R2Carnet.load(); const f = R2Carnet.findIn(c2, name);
-            if (f) { if (!f.aliases.some(a => R2Carnet.norm(a) === R2Carnet.norm(f.name))) f.aliases.push(f.name); f.name = got; await R2Carnet.save(c2); log(`carnet : « ${name} » s’appelle « ${got} » dans Identify (nom mis à jour)`); }
-          }
           return;
         }
-        notes.push(`${name} : Party ID ${who.partyId} pas trouvé dans Identify, choisi à la main`);
+        const res0 = (await browser.storage.local.get('r2auto-idres'))['r2auto-idres'];
+        const why = res0 && res0.id === wantId && !res0.ok ? res0.msg : `Party ID ${who.partyId} pas trouvé dans Identify`;
+        notes.push(`${name} : ${why}`);
+        await browser.storage.local.remove('r2auto-idwant'); // plus d'automatisme : c'est toi qui choisis
+        say(`Identify : ${why}. Choisis la bonne fiche à la main.`);
       }
       const r = await pause(`Choisis « ${name} » dans Identify (bouton Select). Je continue dès que c’est fait.${who && who.partyId ? ' (Party ID attendu : ' + who.partyId + ')' : ''}`, () => !identifyFrame());
       if (r === 'stop') throw new Stop();
@@ -835,9 +870,21 @@
     if (idf) await choose(); else log('Identify ne s’est pas ouvert pour ' + name);
     await browser.storage.local.remove('r2auto-idwant');
     // apprentissage : la fiche que tu as choisie à la main entre dans le carnet
-    if (idf && carnet.defaults.learn !== false && !(who && who.partyId)) {
+    if (idf && carnet.defaults.learn !== false) {
       const pk = (await browser.storage.local.get('r2auto-idpicked'))['r2auto-idpicked'];
-      if (pk && pk.partyId && pk.ts >= t0) { await R2Carnet.upsert({ name, partyId: pk.partyId, learned: true }); log(`carnet : ${name} → Party ID ${pk.partyId} (appris)`); }
+      if (pk && pk.partyId && pk.ts >= t0) {
+        const c3 = await R2Carnet.load();
+        const f = R2Carnet.findIn(c3, name);
+        const canon = (pk.label || '').trim() || name;
+        if (f) {
+          if (f.partyId !== pk.partyId || R2Carnet.norm(f.name) !== R2Carnet.norm(canon)) {
+            if (R2Carnet.norm(f.name) !== R2Carnet.norm(canon) && !f.aliases.some(a => R2Carnet.norm(a) === R2Carnet.norm(f.name))) f.aliases.push(f.name);
+            log(`carnet : ${f.name} → ${canon} · Party ID ${pk.partyId} (confirmé à la main)`);
+            f.name = canon; f.partyId = pk.partyId; f.learned = true;
+            await R2Carnet.save(c3);
+          }
+        } else { await R2Carnet.upsert({ name: canon, partyId: pk.partyId, aliases: R2Carnet.norm(canon) !== R2Carnet.norm(name) ? [name] : [], learned: true }); log(`carnet : ${canon} → Party ID ${pk.partyId} (appris)`); }
+      }
     }
     // crédit (« Vocals: Josey » → « Vocals: Ntaba 2 London », « Produced by … »)
     const cr = $id('contributor_credit_0');
@@ -918,12 +965,80 @@
   }
   // Piste : featurings (primary), voix, producteurs et mix/master (secondary) alignés sur la fiche ;
   // les lignes héritées de la piste copiée sont renommées (rôle et type gardés) ou retirées.
+  // ---------- Primary Contributors : lecture, retrait, featurings d'album en Artist / Artist ----------
+  function primaryRowsInfo() {
+    return contribRows('editPrimaryContributor').map(tr => {
+      const tds = [...tr.querySelectorAll('td')];
+      const idx = tds.findIndex(td => td.querySelector('a[href*="loadTalent"]'));
+      let name = idx > 0 ? txt(tds[idx - 1]) : '';
+      if (!name) name = tds.map(txt).filter(t => t.length > 1 && !/^\d+$/.test(t) && !/^(artists?|featuring|with|primary|category)$/i.test(t))[0] || '';
+      const all = norm(tds.map(txt).join(' | '));
+      return { tr, name, featuring: /featur/.test(all), artist: /artist/.test(all) };
+    }).filter(r => r.name);
+  }
+  async function deletePrimaryRow(tr, label) {
+    const n = contribRows('editPrimaryContributor').length;
+    selectRow(tr); await sleep(400);
+    const del = vis('img#img_primary_contributors_delete');
+    if (!del) { notes.push(`${label} : à retirer à la main des Primary Contributors`); return false; }
+    expectDelete(); click(del);
+    const ok = await waitFor(() => contribRows('editPrimaryContributor').length < n, 8000);
+    await waitIdle();
+    if (!ok) notes.push(`${label} : retrait non confirmé dans les Primary Contributors`);
+    return ok;
+  }
+  async function canonFn() { let C = null; try { C = await R2Carnet.load(); } catch (e) { /* rien */ } return (n) => { const f = C && R2Carnet.findIn(C, n); return norm(f ? f.name : n); }; }
+  // Pistes d'album : les featurings vont dans Primary Contributors en Role Group « Artist », Role « Artist »
+  async function syncAlbumPrimaryFeatures(feats) {
+    const can = await canonFn();
+    for (const f of (feats || []).filter(Boolean)) {
+      const r = primaryRowsInfo().find(x => can(x.name) === can(f));
+      if (r && !r.featuring) { log(`piste d’album : ${f} déjà en Artist`); continue; }
+      if (r && r.featuring) { log(`piste d’album : ${f} passe de Featuring à Artist`); await deletePrimaryRow(r.tr, f); }
+      await addContributor('primary', f, /^artists?$/i, /^artists?$/i, { optional: true, roleLabel: 'Artist' });
+    }
+  }
+  // Release : Primary Contributors = exactement ces artistes, tous en Artist / Artist
+  async function replaceReleasePrimaryContributors(names, label) {
+    const can = await canonFn();
+    const want = [];
+    for (const n of names.filter(Boolean)) if (!want.some(w => can(w) === can(n))) want.push(n);
+    await openTab('tabBar_releases_contributors_tab_div_a', () => vis('img#img_primary_contributors_add') || vis('img#img_primary_contributors_delete'), 'Contributors');
+    await sleep(600);
+    for (const n of want) {
+      const r = primaryRowsInfo().find(x => can(x.name) === can(n));
+      if (r && !r.featuring) continue;
+      if (r && r.featuring) await deletePrimaryRow(r.tr, n);
+      await addContributor('primary', n, /^artists?$/i, /^artists?$/i, { optional: true, roleLabel: 'Artist' });
+    }
+    for (let g = 0; g < 10; g++) {
+      const extra = primaryRowsInfo().find(x => !want.some(w => can(w) === can(x.name)));
+      if (!extra) break;
+      log(`${label} : retrait de « ${extra.name} » (pas un artiste de la piste)`);
+      if (!await deletePrimaryRow(extra.tr, extra.name)) break;
+    }
+    log(`${label} : artistes de la release = ${want.join(', ')}`);
+  }
+  // lecture seule, sans jamais bloquer : si l'onglet n'est pas là, on renvoie une liste vide
+  async function readResourcePrimaryArtists() {
+    const shown = () => vis('img#img_secondary_contributors_add') || vis('img#img_primary_contributors_add');
+    if (!shown()) {
+      const a = $id('tabBar_resources_contributors_tab_div_a');
+      if (!a) return [];
+      click(a); await sleep(500); await waitIdle();
+      if (!await waitFor(shown, 8000)) { log('artistes de la piste : onglet Contributors pas affiché'); return []; }
+    }
+    await sleep(500);
+    return primaryRowsInfo().filter(r => r.artist || r.featuring).map(r => r.name);
+  }
+
   async function syncTrackContributors(job, set) {
     let C0 = null; try { C0 = await R2Carnet.load(); } catch (e) { /* rien */ }
     const can = (n) => { const f = C0 && R2Carnet.findIn(C0, n); return norm(f ? f.name : n); };
     const feats = (job.feats || []).filter(Boolean);
-    // 1. featurings en artiste principal
-    for (const f of feats) {
+    // 1. featurings en artiste principal (album : Artist / Artist ; single : Featuring)
+    if (job.featAsArtist) await syncAlbumPrimaryFeatures(feats);
+    else for (const f of feats) {
       if (contribRows('editPrimaryContributor').some(tr => norm(txt(tr)).includes(norm(f)))) { log(`featuring déjà présent : ${f}`); continue; }
       await addContributor('primary', f, /^artists?$/i, /feat/i, { optional: true, roleLabel: 'Featuring' });
     }
@@ -1513,7 +1628,7 @@
     title: t.title, version: t.version || '', artist: t.artist || job.artist,
     feats: t.feats || [], writers: t.writers || [], producers: t.producers || [], mix: t.mix || [],
     genre: t.genre || job.genre, duration: t.duration || '',
-    isrc: t.isrc || '', isrcAuto: !t.isrc
+    isrc: t.isrc || '', isrcAuto: !t.isrc, featAsArtist: true
   });
   const albumSig = (job) => (job.tracks || []).map(t => norm(t.title) + '|' + norm(t.version || '')).join('#');
   async function runAlbum(job, data, resume) {
@@ -1589,6 +1704,21 @@
         if (ex) {
           run.tracks[k] = { existing: true, ok: true, isrc: ex.code, resCode: ex.code, resText: ex.text };
           log(`piste ${k + 1} « ${t.title} » existe déjà dans R2 (${ex.text}) : reprise telle quelle dans l’album`);
+          try {
+            await openNode(ex.el); await waitIdle();
+            if (await waitFor(() => screen() === 'resourceAudio' && titleIs(t.title), 20000)) {
+              const ti0 = $id('title'); const locked = ti0 && /viewOnlyInput/.test(ti0.className);
+              if (!locked && (t.feats || []).length) {
+                say(`${lab} : featurings en Artist sur la piste existante…`);
+                await openTab('tabBar_resources_contributors_tab_div_a', () => vis('img#img_secondary_contributors_add'), 'Contributors');
+                const can = await canonFn();
+                const tj = trackJob(job, t);
+                await syncAlbumPrimaryFeatures(tj.feats.map(f => f));
+                await saveAndCheck('img#img_saveActionIcon', 'la piste');
+              } else if (locked && (t.feats || []).length) notes.push(`piste ${k + 1} « ${t.title} » verrouillée : featurings laissés tels quels`);
+              run.tracks[k].primary = await readResourcePrimaryArtists();
+            }
+          } catch (e) { log(`piste existante ${k + 1} : ${e.message}`); }
           notes.push(`piste ${k + 1} « ${t.title} » reprise d’une ressource existante (${ex.code}) : vérifie qu’il s’agit bien de la bonne version`);
           await done(st);
           continue;
@@ -1629,6 +1759,7 @@
       await ACTIONS.resourceAudio(DJ);
       run.tracks[k].isrc = ($id('isrc_resource_id') && $id('isrc_resource_id').value) || t.isrc || '';
       run.tracks[k].resCode = run.tracks[k].isrc;
+      try { run.tracks[k].primary = await readResourcePrimaryArtists(); } catch (e) { log('lecture des artistes de la piste : ' + e.message); }
       run.tracks[k].ok = true;
       await done(st);
     }
@@ -1692,10 +1823,103 @@
       await saveAndCheck('img#img_saveReleaseButton', 'la release');
       await done(N + 5);
     }
+    const sats = await runSatelliteSingles(job, data, run, tracks);
+    run.finished = true; await saveRun(run);
     await rememberProject(job);
     const res = tracks.map((t, k) => `${k + 1}. ${t.title}${run.tracks[k] && run.tracks[k].isrc ? ' (' + run.tracks[k].isrc + (run.tracks[k].existing ? ', existante' : '') + ')' : ''}`).join(' · ');
     const extra = notes.length ? ' À vérifier : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
-    return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${extra} Vérifie, puis fais toi-même le Submit Release.`;
+    return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${sats.length ? ' Singles satellites : ' + sats.join(', ') + '.' : ''}${extra} Vérifie, puis fais toi-même les Submit Release.`;
+  }
+
+  // ---------- Singles satellites : une release single par piste en featuring ----------
+  // Copie de la release album en eSingle Audio, titre = titre de la piste, seule cette piste gardée, cover de l'album gardée,
+  // Primary Contributors de la release = tous les artistes de la ressource + artistes du mail, en Artist / Artist.
+  async function runSatelliteSingles(job, data, run, tracks) {
+    const can = await canonFn();
+    run.sats = run.sats || {};
+    const made = [];
+    for (let k = 0; k < tracks.length; k++) {
+      const t = tracks[k], info = run.tracks[k] || {};
+      const prim = info.primary || [];
+      const mains = [job.artist, t.artist].filter(Boolean).map(can);
+      const others = prim.filter(n => !mains.includes(can(n)));
+      if (!(t.feats || []).length && !others.length) continue;
+      const sat = run.sats[k] = run.sats[k] || {};
+      const label = `Single satellite « ${t.title} »`;
+      if (sat.done) { made.push(t.title); continue; }
+      const names = [job.artist, t.artist, ...(t.feats || []), ...prim];
+      // une release single de ce titre existe déjà (sortie avant l'album) : on ne la recrée pas
+      if (!sat.copied) {
+        const already = releaseList().find(r => norm(r.title) === norm(t.title) && !/\[copy\]/i.test(r.title) && r.names.includes(norm(job.artist)));
+        if (already) { log(`${label} : une release « ${already.title} » existe déjà (${already.upc}) : pas de satellite`); notes.push(`${label} non créé : la release « ${already.title} » existe déjà`); sat.done = true; sat.skipped = true; await saveRun(run); continue; }
+      }
+      // 1. copie de la release album (configuration single)
+      if (!sat.copied) {
+        say(`${label} : copie de la release album…`);
+        const alb = newReleaseNode(job, run.modelId || 0);
+        if (screen() !== 'copyRelease') {
+          if (alb) for (let i = 0; i < 2 && screen() !== 'copyRelease'; i++) { await contextCopy(alb.el); await waitScreen('copyRelease', 8000); }
+          await until(() => screen() === 'copyRelease', 500, `Fais clic droit → Copy sur la release album « ${job.title} » : je crée le single « ${t.title} » à partir d’elle.`);
+        }
+        await ACTIONS.copyRelease({ ...data, job: { ...job, mode: 'single' }, set: data.set });
+        sat.copied = true; sat.copyAt = Date.now(); await saveRun(run);
+      }
+      // 2. la copie : titre, UPC Auto, seule la piste gardée, cover gardée
+      if (!sat.filled) {
+        const onCopy = () => screen() === 'release' && (titleIs(t.title) || (/\[copy\]/i.test(titleValue()) && norm(titleValue()).includes(norm(job.title))));
+        if (!onCopy()) {
+          const node = releaseList().filter(r => /\[copy\]/i.test(r.title) && norm(r.title).includes(norm(job.title))).sort((a, b) => b.id - a.id)[0]
+            || releaseList().filter(r => norm(r.title) === norm(t.title)).sort((a, b) => b.id - a.id)[0];
+          if (node) { await openNode(node.el); await waitIdle(); }
+          await until(onCopy, 45000, `Ouvre la copie de l’album (« ${job.title} [Copy] ») : j’en fais le single « ${t.title} ».`);
+        }
+        await waitIdle();
+        say(`${label} : titre, UPC, piste…`);
+        setText($id('title'), t.title);
+        const vt = $id('version_title'); if (vt && visible(vt)) setText(vt, t.version || '');
+        const upc = $id('upc_type'); if (upc && visible(upc)) { try { setSelect(upc, 'Auto'); } catch (e) { log('UPC Auto : ' + e.message); } }
+        await sleep(300);
+        await showTracks(); await waitTracks(10000);
+        for (let g = 0; g < 40; g++) {
+          const all = readTracks();
+          const other = all.find(x => norm(x.title) !== norm(t.title));
+          if (!other) break;
+          const n = all.length;
+          log(`${label} : retrait de « ${other.title} »`);
+          selectRow(other.row, other.title); await sleep(400);
+          const del = vis('img#img_delete_tracks'); expectDelete(); if (del) click(del);
+          let ok = await waitFor(() => readTracks().length < n, 8000);
+          if (!ok) { const a = other.row.isConnected && other.row.querySelector('a[title="Remove Track"], a[href*="removeTrack("]'); if (a) { expectDelete(); click(a.querySelector('img') || a); ok = await waitFor(() => readTracks().length < n, 8000); } }
+          if (!ok) { notes.push(`${label} : piste « ${other.title} » à retirer à la main`); break; }
+          await waitIdle();
+        }
+        if (!readTracks().some(x => norm(x.title) === norm(t.title))) {
+          const node = resourceList().find(r => !r.cover && info.resCode && r.code === info.resCode) || resourceList().filter(r => !r.cover && norm(r.title) === norm(t.title)).sort((a, b) => b.id - a.id)[0];
+          const has = () => readTracks().some(x => norm(x.title) === norm(t.title));
+          const manual = `Glisse la piste « ${t.title} » dans la grille des pistes du single. Je continue dès qu’elle y est.`;
+          if (node) await dropInto(node, () => dropTarget(tracksBox()), has, 'piste du single', manual); else await until(has, 500, manual);
+        }
+        await saveAndCheck('img#img_saveReleaseButton', 'le single');
+        sat.filled = true; await saveRun(run);
+      }
+      // 3. Primary Contributors de la release : tous les artistes de la ressource + ceux du mail, en Artist / Artist
+      if (!sat.credited) {
+        if (!(screen() === 'release' && titleIs(t.title))) {
+          const node = releaseList().filter(r => norm(r.title) === norm(t.title)).sort((a, b) => b.id - a.id)[0];
+          if (node) { await openNode(node.el); await waitIdle(); }
+          await until(() => screen() === 'release' && titleIs(t.title), 45000, `Ouvre le single « ${t.title} » : j’y mets les artistes.`);
+        }
+        say(`${label} : artistes de la release (Artist / Artist)…`);
+        await replaceReleasePrimaryContributors(names, label);
+        await saveAndCheck('img#img_saveReleaseButton', 'le single');
+        sat.credited = true; await saveRun(run);
+      }
+      const cov = Math.max(coverRows().length, unseqCount() || 0);
+      if (!cov) notes.push(`${label} : cover de l’album à rattacher (onglet Unseq)`);
+      sat.done = true; await saveRun(run);
+      made.push(t.title);
+    }
+    return made;
   }
 
   // ---------- Tout enchaîner ----------
@@ -1908,6 +2132,7 @@
   function buttonsFor(s) {
     const b = [['run', '▶ Lancer tout']];
     if (ui.run && ui.run.stage > 0 && ui.run.stage < (ui.run.total || 7) && norm(ui.run.title) === norm(ui.jobTitle)) b.push(['resume', `↻ Reprendre (étape ${ui.run.stage + 1}/${ui.run.total || 7})`]);
+    else if (ui.run && ui.run.album && !ui.run.finished && ui.run.stage >= (ui.run.total || 7) && norm(ui.run.title) === norm(ui.jobTitle)) b.push(['resume', '↻ Reprendre (singles satellites)']);
     switch (s) {
       case 'copyRelease': b.push(['copyRelease', 'Remplir la copie']); break;
       case 'release': b.push(['release', 'Remplir la release'], ['link', 'Rattacher piste + cover']); break;
