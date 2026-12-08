@@ -394,6 +394,16 @@
       }
     });
   }
+  // Pause avec plusieurs choix (boutons) : renvoie la clé du bouton cliqué
+  function choose(message, choices) {
+    log('CHOIX : ' + message);
+    return new Promise(resolve => {
+      pauseResolve = (v) => { ui.choices = null; resolve(v === 'stop' ? 'stop' : v); };
+      ui.choices = choices;
+      ui.status = { kind: 'pause', text: message };
+      render();
+    });
+  }
   function say(t) { ui.status = { kind: 'run', text: t }; log(t); render(); }
 
   // Attend une condition ; si elle n'arrive pas, explique quoi faire et reprend tout seul dès que c'est bon
@@ -539,6 +549,8 @@
     }
     return list[0] || null;
   }
+  // une copie « … [Copy] » de la release modèle restée d'un essai précédent (pas encore renommée)
+  const copyOfModel = (model) => model ? releaseList().filter(r => /\[copy\]/i.test(r.title) && norm(r.title.replace(/\s*\[copy\]\s*/ig, '')) === norm(model.title)).sort((a, b) => b.id - a.id)[0] || null : null;
   const newReleaseNode = (job, notId) => releaseList()
     .filter(r => norm(r.title) === norm(job.title) && r.id !== notId && (!job.artist || r.names.includes(norm(job.artist))) && (job.mode !== 'snippet' || r.snippet))
     .sort((a, b) => b.id - a.id)[0] || null;
@@ -1620,6 +1632,39 @@
     return (`Terminé ✓ ${vIsrc ? 'ISRC fourni' : 'ISRC généré'} · vidéo « ${run.title} - ${vVersion} »${code ? ' : ' + code : ''}. Associée à la piste ${isrc} (Assoc + Linked ISRCs).${notes.length ? ' À vérifier : ' + notes.join(' ; ') + '.' : ''}`);
   }
 
+  // ---------- Reprise d'une release existante : on regarde ce qui est déjà fait dans R2 ----------
+  // la piste de CETTE sortie : même titre, pas une piste de la release modèle (ses ISRC sont connus)
+  function ownAudio(job, run) {
+    const old = new Set((run.oldCodes || []).map(c => String(c).toUpperCase()));
+    const want = String(job.isrc || '').toUpperCase();
+    const same = resourceList().filter(r => !r.cover && norm(r.title) === norm(job.title) && !old.has(String(r.code).toUpperCase()));
+    return (want && same.find(r => String(r.code).toUpperCase() === want)) || same.sort((a, b) => b.id - a.id)[0] || null;
+  }
+  function ownCover(job) { return resourceList().filter(r => r.cover && norm(r.title).startsWith(norm(job.title))).sort((a, b) => b.id - a.id)[0] || null; }
+  async function resumeExisting(job, dup, run, done, SNIP) {
+    say('Reprise : je regarde ce qui est déjà fait…');
+    await openNode(dup.el); await waitIdle();
+    await until(() => screen() === 'release', 45000, `Ouvre la release « ${dup.title} » (double-clic dans l’arbre). Je vérifie ce qui est déjà fait.`);
+    await waitIdle(); await sleep(600);
+    run.resumed = true;
+    const filled = titleIs(job.title) && !/\[copy\]/i.test(titleValue());
+    const bits = [];
+    // release copiée : faite. Release remplie (titre) : faite si le titre est déjà le bon.
+    let stage = filled ? 2 : 1;
+    bits.push(filled ? 'release remplie' : 'release copiée (à remplir)');
+    if (filled && !SNIP) {
+      await findResourceNode(job.title, { cover: false, timeout: 8000 });
+      const au = ownAudio(job, run), cov = ownCover(job);
+      if (au) { stage = 3; bits.push(`piste ${au.code || 'sans ISRC'} créée (je la complète)`); } else bits.push('piste à créer');
+      if (au && cov) { stage = 5; bits.push('cover créée (je la complète)'); }
+      else if (!cov) bits.push('cover à créer');
+    }
+    await done(stage);
+    log('reprise : ' + bits.join(' · '));
+    say(`Reprise : ${bits.join(' · ')}. Je continue à l’étape ${stage + 1}.`);
+    await sleep(800);
+  }
+
   // ---------- Album (enregistrement eAlbum Audio du 24/11/2026) ----------
   // 1 copie de la release (eAlbum Audio) · 2 release (titre, UPC, date, ménage) · une étape par piste (copie + ISRC, durée, crédits)
   // · cover (copie + réglages) · rattachement des pistes dans l'ordre + cover. Reprise possible à chaque étape, sans doublon.
@@ -1655,19 +1700,36 @@
             () => screen() === 'copyRelease' || !!(model = scanArtistReleases(job.artist, job.title, job.feats)[0]));
           if (r === 'stop') throw new Stop();
         }
-        const dup = newReleaseNode(job, model ? model.id : 0);
-        if (dup && screen() !== 'copyRelease') { const r = await pause(`Une release « ${dup.title} » existe déjà (essai précédent ?). « Continuer » en crée une nouvelle ; « Arrêter » pour la garder.`); if (r === 'stop') throw new Stop(); }
-        if (model && screen() !== 'copyRelease') {
+        const dup = newReleaseNode(job, model ? model.id : 0) || copyOfModel(model);
+        if (dup && screen() !== 'copyRelease') {
+          const r = await choose(`Une release « ${dup.title} » existe déjà (essai précédent ?). Je reprends là où ça s’était arrêté (je vérifie piste par piste ce qui est déjà fait), ou j’en crée une nouvelle ?`,
+            [['resume', '↻ Reprendre celle-ci'], ['new', '＋ En créer une nouvelle']]);
+          if (r === 'stop') throw new Stop();
+          if (r === 'resume') {
+            if (model) { run.modelTitle = model.title; run.modelId = model.id; }
+            say('Reprise : je regarde ce qui est déjà fait…');
+            await openNode(dup.el); await waitIdle();
+            await until(() => screen() === 'release', 45000, `Ouvre la release « ${dup.title} » (double-clic dans l’arbre).`);
+            await waitIdle(); await sleep(600);
+            run.resumeScan = true;
+            const filled = titleIs(job.title) && !/\[copy\]/i.test(titleValue());
+            await done(filled ? 2 : 1);
+            say(`Reprise : release ${filled ? 'remplie' : 'copiée (à remplir)'}. Je vérifie chaque piste avant de la créer.`);
+          }
+        }
+        if (model && screen() !== 'copyRelease' && run.stage < 1) {
           run.modelTitle = model.title; run.modelId = model.id;
           if (!model.exact) run.modelArtists = model.artists;
           say(`1/${TOTAL} · Modèle : « ${model.title} ». Copie…`);
           for (let i = 0; i < 2 && screen() !== 'copyRelease'; i++) { await contextCopy(model.el); await waitScreen('copyRelease', 8000); }
         }
-        await until(() => screen() === 'copyRelease', 500, 'Fais clic droit → Copy sur la release à copier, je prends la suite.');
+        if (run.stage < 1) await until(() => screen() === 'copyRelease', 500, 'Fais clic droit → Copy sur la release à copier, je prends la suite.');
       }
-      say(`1/${TOTAL} · Copie de la release (eAlbum Audio)…`);
-      await ACTIONS.copyRelease(D);
-      await done(1);
+      if (run.stage < 1) {
+        say(`1/${TOTAL} · Copie de la release (eAlbum Audio)…`);
+        await ACTIONS.copyRelease(D);
+        await done(1);
+      }
     }
     // 2. Release : titre, UPC, date, retrait des anciennes pistes et de l'ancienne cover
     if (run.stage < 2) {
@@ -1700,6 +1762,18 @@
           const same = resourceList().filter(r => !r.cover && norm(r.title) === norm(t.title) && (!t.version || norm(r.text).includes(norm(t.version))));
           const created = new Set(run.tracks.filter(x => x.resCode).map(x => x.resCode));
           ex = same.filter(r => !created.has(r.code)).sort((a, b) => b.id - a.id)[0] || null;
+        }
+        if (ex && run.resumeScan) {
+          await openNode(ex.el); await waitIdle();
+          if (await waitFor(() => screen() === 'resourceAudio' && titleIs(t.title), 20000)) {
+            const ti1 = $id('title');
+            if (!(ti1 && /viewOnlyInput/.test(ti1.className))) {
+              log(`piste ${k + 1} « ${t.title} » créée lors de l’essai précédent (${ex.code || 'sans ISRC'}) : je la complète`);
+              run.tracks[k] = { created: true, copied: true };
+              await saveRun(run);
+              ex = null;
+            }
+          }
         }
         if (ex) {
           run.tracks[k] = { existing: true, ok: true, isrc: ex.code, resCode: ex.code, resText: ex.text };
@@ -1766,6 +1840,10 @@
     // Cover de l'album : copie de la dernière piste en image, titre = titre de l'album
     const albumJob = { ...job, mode: 'single', version: job.version || '' };
     if (run.stage < N + 3) {
+      const cov0 = run.resumeScan ? ownCover(job) : null;
+      if (cov0 && screen() !== 'copyResource') { log(`cover « ${cov0.text} » déjà créée : je la reprends`); await openNode(cov0.el); await waitIdle(); await done(N + 3); }
+    }
+    if (run.stage < N + 3) {
       say(`${N + 3}/${TOTAL} · Copie pour la cover…`);
       if (screen() !== 'copyResource') {
         const last = tracks[N - 1];
@@ -1777,6 +1855,7 @@
       await done(N + 3);
     }
     if (run.stage < N + 4) {
+      if (screen() !== 'resourceImage') { const c0 = ownCover(job); if (c0) { await openNode(c0.el); await waitIdle(); } }
       await until(() => screen() === 'resourceImage', 60000, `Ouvre la ressource cover « ${job.title} [Cover Art] » (double-clic dans RESOURCES). Je continue dès qu’elle s’affiche.`);
       await waitIdle();
       say(`${N + 4}/${TOTAL} · Cover : taille, résolution, format…`);
@@ -1979,6 +2058,7 @@
     // 1. Copie de la release modèle : la dernière sortie de l'artiste dans le projet
     if (run.stage < 1) {
       if (screen() !== 'copyRelease') {
+        run.resumed = false;
         say(`1/${TOTAL} · Recherche de la dernière sortie de ${job.artist}…`);
         await ensureProject(job);
         let model = await findLatestArtistRelease(job.artist, job.title, job.feats);
@@ -1988,12 +2068,17 @@
           if (r === 'stop') throw new Stop();
           if (!model && screen() !== 'copyRelease') model = await findLatestArtistRelease(job.artist, job.title, job.feats);
         }
-        const dup = newReleaseNode(job, model ? model.id : 0);
+        const dup = newReleaseNode(job, model ? model.id : 0) || copyOfModel(model);
         if (dup && screen() !== 'copyRelease') {
-          const r = await pause(`Une release « ${dup.title} » de ${job.artist} existe déjà dans le projet (essai précédent ?). « Continuer » en crée une nouvelle ; « Arrêter » pour garder l’existante.`);
+          const r = await choose(`Une release « ${dup.title} » de ${job.artist} existe déjà (essai précédent ?). Je reprends là où ça s’était arrêté (je vérifie ce qui est déjà fait), ou j’en crée une nouvelle ?`,
+            [['resume', '↻ Reprendre celle-ci'], ['new', '＋ En créer une nouvelle']]);
           if (r === 'stop') throw new Stop();
+          if (r === 'resume') {
+            if (model) { run.modelTitle = model.title; run.modelId = model.id; if (!model.exact) run.modelArtists = model.artists; }
+            await resumeExisting(job, dup, run, done, SNIP);
+          }
         }
-        if (model && screen() !== 'copyRelease') {
+        if (model && screen() !== 'copyRelease' && run.stage < 1) {
           run.modelTitle = model.title; run.modelId = model.id;
           if (!model.exact) { run.modelArtists = model.artists; log('modèle avec d’autres artistes : ' + model.artists); }
           say(`1/${TOTAL} · Modèle : « ${model.title} » (${model.artists}). Copie…`);
@@ -2003,13 +2088,15 @@
             await waitScreen('copyRelease', 8000);
           }
         }
-        await until(() => screen() === 'copyRelease', 500, model
+        if (run.stage < 1) await until(() => screen() === 'copyRelease', 500, model
           ? `Je n’ai pas réussi à ouvrir la copie de « ${model.title} ». Fais clic droit dessus → Copy, je prends la suite.`
           : 'Fais clic droit → Copy sur la release à copier, je prends la suite.');
       }
-      say(`1/${TOTAL} · Copie de la release…`);
-      await ACTIONS.copyRelease(data);
-      await done(1);
+      if (run.stage < 1) {
+        say(`1/${TOTAL} · Copie de la release…`);
+        await ACTIONS.copyRelease(data);
+        await done(1);
+      }
     }
 
     // 2. Release copiée : titre, UPC, date + retrait de l'ancienne piste et de l'ancienne cover
@@ -2031,6 +2118,14 @@
     }
 
     // 3. Copie de l'ancienne piste (clic droit → Copy dans RESOURCES)
+    if (run.stage < 3) {
+      const already = run.resumed ? ownAudio(job, run) : null;
+      if (already && screen() !== 'copyResource') {
+        log(`piste « ${already.text} » déjà créée lors d’un essai précédent : je la reprends (pas de nouvelle copie)`);
+        await openNode(already.el); await waitIdle();
+        await done(3);
+      }
+    }
     if (run.stage < 3) {
       if (screen() !== 'copyResource') {
         const titles = [...new Set([...(run.old || []), run.modelTitle].filter(Boolean))];
@@ -2057,6 +2152,7 @@
 
     // 4. Piste : ISRC, durée, auteurs, mix/master (pause seulement pour Identify)
     if (run.stage < 4) {
+      if (!(screen() === 'resourceAudio' && titleIs(job.title))) { const n0 = ownAudio(job, run); if (n0) { await openNode(n0.el); await waitIdle(); } }
       await until(() => screen() === 'resourceAudio' && titleIs(job.title), 60000,
         `Ouvre la nouvelle piste « ${job.title} » (double-clic dans RESOURCES). Je continue dès qu’elle s’affiche.`);
       await waitIdle();
@@ -2065,7 +2161,11 @@
       await done(4);
     }
 
-    // 5. Copie de la piste en image (Cover Art)
+    // 5. Copie de la piste en image (Cover Art) — sauf si la cover existe déjà (essai précédent)
+    if (run.stage < 5) {
+      const cov0 = run.resumed ? ownCover(job) : null;
+      if (cov0 && screen() !== 'copyResource') { log(`cover « ${cov0.text} » déjà créée : je la reprends`); await openNode(cov0.el); await waitIdle(); await done(5); }
+    }
     if (run.stage < 5) {
       say('5/7 · Copie pour la cover…');
       if (screen() !== 'copyResource') {
@@ -2087,6 +2187,7 @@
 
     // 6. Cover : taille, résolution, format + retrait des contributeurs secondaires copiés
     if (run.stage < 6) {
+      if (screen() !== 'resourceImage') { const c0 = ownCover(job); if (c0) { await openNode(c0.el); await waitIdle(); } }
       await until(() => screen() === 'resourceImage', 60000,
         `Ouvre la ressource cover « ${job.title} [Cover Art] » (double-clic dans RESOURCES). Je continue dès qu’elle s’affiche.`);
       await waitIdle();
@@ -2199,7 +2300,7 @@
           ${ui.ask ? `<div class="m pause">${esc(ui.ask)}</div>` : ''}
           <div class="r">
             ${btns.map(([a, l]) => `<button data-a="${a}">${esc(l)}</button>`).join('')}
-            ${paused ? '<button data-a="continue">Continuer</button>' : ''}
+            ${paused && ui.choices ? ui.choices.map(([k, l]) => `<button data-a="choice:${k}">${esc(l)}</button>`).join('') : paused ? '<button data-a="continue">Continuer</button>' : ''}
             ${ui.busy ? '<button class="g" data-a="stop">Arrêter</button>' : ''}
             <button class="g" data-a="diag">Copier le diagnostic</button>
           </div>`}
@@ -2216,13 +2317,14 @@
   }
   function endBusy() {
     clearInterval(watcher); watcher = null;
-    ui.busy = false; ui.ask = null; pauseResolve = null;
+    ui.busy = false; ui.ask = null; pauseResolve = null; ui.choices = null;
     ui.screen = screen();
     render();
   }
 
   async function onAction(a) {
     if (a === 'toggle') { ui.collapsed = !ui.collapsed; return render(); }
+    if (a.startsWith('choice:')) { if (pauseResolve) { const r = pauseResolve; pauseResolve = null; log('Choix : ' + a.slice(7)); r(a.slice(7)); } return; }
     if (a === 'continue') { if (pauseResolve) { const r = pauseResolve; pauseResolve = null; log('Continuer (manuel)'); r('manual'); } return; }
     if (a === 'stop') { stopRequested = true; log('Arrêt demandé'); if (pauseResolve) { const r = pauseResolve; pauseResolve = null; r('stop'); } return; }
     if (a === 'diag') return copyDiag();
