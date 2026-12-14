@@ -18,7 +18,7 @@ const DEFAULTS = {
   fixYears: true
 };
 
-const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc', 'satelliteFromExisting'];
+const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc'];
 const LABELS = { isrc: 'ISRC (audio)', snippets: 'durées des snippets', title: 'titre', artist: 'artiste', feats: 'featurings', date: 'date', writers: 'auteurs', producers: 'producteurs', mix: 'mix & master', duration: 'durée' };
 
 function readJob() {
@@ -101,7 +101,6 @@ function showMode() {
   document.querySelectorAll('[data-novid]').forEach(el => { el.hidden = vid; });
   const alb = m === 'album';
   $('#albBox').hidden = !alb;
-  if (satOnly) { $('#f_title').value = ''; $('#f_artist').value = ''; }
   document.querySelectorAll('[data-noalb]').forEach(el => { el.hidden = el.hidden || alb; });
   $('#titleLab').textContent = alb ? 'Titre de l’album' : 'Titre';
   if (alb && !currentTracks.length) currentTracks.push({ title: '', version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: '', duration: '', genre: '' });
