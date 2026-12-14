@@ -1929,7 +1929,7 @@
     if (!source) throw new Error('Release ambiguë ou non identifiée ; sélectionne une release dont le titre est unique dans R2.');
     if (!artists.length) throw new Error('Artiste principal non identifié dans les Primary Contributors de la release ; vérifie-la dans R2.');
     if (!/album/i.test(source.cfg || '')) throw new Error('La release sélectionnée ne semble pas être un album ou un EP ; ouvre la bonne release puis reprends.');
-    const providedFeats = job.satelliteFeats || [];
+    const providedFeats = [...(job.satelliteFeats || []), ...(job.tracks || []).map(t => ({ title: t.title, feats: t.feats || [] }))];
     const tracks = rows.map(x => {
       const provided = providedFeats.find(p => norm(p.title) === norm(x.title));
       return { title: x.title, version: '', artist: '', feats: provided ? provided.feats : [], writers: [], producers: [], mix: [], isrc: x.isrc || '', duration: '', genre: '' };
