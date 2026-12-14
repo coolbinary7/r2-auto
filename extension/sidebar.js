@@ -40,8 +40,10 @@ function readJob() {
     videoIsrc: $('#f_videoIsrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     isrcAuto: $('#f_isrcAuto').checked,
     isrc: $('#f_isrcAuto').checked ? '' : $('#f_isrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
-    tracks: $('#f_mode').value === 'album' ? currentTracks : undefined,
+    tracks: ['album', 'satellites'].includes($('#f_mode').value) ? currentTracks : undefined,
+    satelliteFeats: $('#f_satelliteFeats').value.split('\n').map(line => { const i = line.indexOf('|'); return i < 0 ? null : { title: line.slice(0, i).trim(), feats: line.slice(i + 1).split(/[,;]/).map(x => x.trim()).filter(Boolean) }; }).filter(Boolean),
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
+    createSatellites: $('#f_mode').value === 'album' ? $('#f_satelliteAfterAlbum').checked : undefined,
     toConfirm: currentConfirm,
     extra: currentExtra
   };
@@ -59,7 +61,9 @@ function showJob(j) {
   $('#f_mix').value = (j.mix || []).join('\n');
   $('#f_duration').value = j.duration || '';
   $('#f_genre').value = j.genre || '';
-  $('#f_mode').value = ['snippet', 'video', 'album'].includes(j.mode) ? j.mode : 'single';
+  $('#f_mode').value = ['snippet', 'video', 'album', 'satellites'].includes(j.mode) ? j.mode : 'single';
+  $('#f_satelliteFeats').value = (j.satelliteFeats || []).map(x => x.title + ' | ' + (x.feats || []).join(', ')).join('\n');
+  $('#f_satelliteAfterAlbum').checked = j.createSatellites !== false;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
   $('#f_albumVersion').value = j.mode === 'album' ? (j.version || '') : '';
   $('#f_videoVersion').value = j.videoVersion || versionOfCat(j.videoCategory || 'Official Music Video'); $('#f_videoCategory').value = j.videoCategory || 'Official Music Video';
@@ -87,7 +91,9 @@ function showJob(j) {
 }
 
 function showMode() {
-  const m = $('#f_mode').value, snip = m === 'snippet', vid = m === 'video';
+  const m = $('#f_mode').value, snip = m === 'snippet', vid = m === 'video', satOnly = m === 'satellites';
+  $('#existingSatBox').hidden = !satOnly;
+  document.querySelectorAll('[data-standard]').forEach(el => { el.hidden = satOnly; });
   $('#snipBox').hidden = !snip;
   $('#vidBox').hidden = !vid;
   $('#isrcBox').hidden = !(snip || vid);
@@ -95,6 +101,7 @@ function showMode() {
   $('#isrcHint').textContent = vid ? '(obligatoire : la vidéo est copiée de cette piste et lui est associée)' : '(obligatoire : l’extension retrouve la piste dans R2 et reprend son titre tel quel ; c’est elle qui est dupliquée, avec son work)';
   document.querySelectorAll('[data-nosnip]').forEach(el => { el.hidden = snip || vid; });
   document.querySelectorAll('[data-novid]').forEach(el => { el.hidden = vid; });
+  $('#mainGuide').hidden = vid || satOnly;
   const alb = m === 'album';
   $('#albBox').hidden = !alb;
   document.querySelectorAll('[data-noalb]').forEach(el => { el.hidden = el.hidden || alb; });
@@ -102,6 +109,7 @@ function showMode() {
   if (alb && !currentTracks.length) currentTracks.push({ title: '', version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: '', duration: '', genre: '' });
   if (alb) setTimeout(drawTracks, 0);
   $('#vidGuide').hidden = !vid;
+  $('#satGuide').hidden = !satOnly;
 }
 function versionOfCat(cat) { const c = (R2Parse.VIDEO_CATS || []).find(x => x[0] === cat); return c ? c[1] : (cat || 'Official Music Video'); }
 $('#f_videoCategory').addEventListener('change', () => { $('#f_videoVersion').value = versionOfCat($('#f_videoCategory').value); save(); });
@@ -254,7 +262,7 @@ browser.storage.onChanged.addListener((ch) => { if (ch[STATE]) showState(ch[STAT
 async function sendCmd(name) {
   await save();
   const j = readJob();
-  if (!['album', 'snippet', 'video'].includes(j.mode) && j.isrcAuto === false && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.isrc || '')) { $('#runMsg').textContent = 'ISRC fourni manquant ou invalide (12 caractères, ex. GB2DY2614999) : saisis-le ou recoche « ISRC à générer ».'; return; }
+  if (j.mode !== 'satellites' && !['album', 'snippet', 'video'].includes(j.mode) && j.isrcAuto === false && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.isrc || '')) { $('#runMsg').textContent = 'ISRC fourni manquant ou invalide (12 caractères, ex. GB2DY2614999) : saisis-le ou recoche « ISRC à générer ».'; return; }
   if (j.mode === 'album') {
     const probs = R2Parse.albumProblems(j);
     if (probs.length) { drawTracks(); $('#runMsg').textContent = 'Album pas prêt : ' + probs.map(p => (p.track ? 'piste ' + p.track + ' : ' : '') + p.msg).join(' ; ') + '.'; return; }
@@ -263,7 +271,7 @@ async function sendCmd(name) {
   } else if (j.mode === 'snippet') {
     if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.srcIsrc || '')) { $('#runMsg').textContent = 'Mode Snippets : indique l’ISRC de la piste complète (12 caractères, ex. GB2DY2614066). Le titre sera repris de R2.'; return; }
     if (!j.artist) { $('#runMsg').textContent = 'Remplis au moins l’artiste.'; return; }
-  } else if (!j.title || !j.artist) { $('#runMsg').textContent = 'Remplis au moins le titre et l’artiste.'; return; }
+  } else if (j.mode !== 'satellites' && (!j.title || !j.artist)) { $('#runMsg').textContent = 'Remplis au moins le titre et l’artiste.'; return; }
   const tabs = await browser.tabs.query({ url: '*://r2.umusic.net/*' }).catch(() => []);
   if (!tabs.length) { $('#runMsg').textContent = 'Ouvre d’abord R2 dans un onglet de cette fenêtre.'; return; }
   await browser.storage.local.set({ r2cmd: { name, t: Date.now() } });
