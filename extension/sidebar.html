@@ -31,8 +31,10 @@
   <section class="card">
     <h2>2. Vérifie la fiche</h2>
     <label>Type de sortie
-      <select id="f_mode"><option value="single">Single (piste + cover)</option><option value="snippet">Snippets (extraits d’une piste déjà dans R2)</option><option value="video">ISRC vidéo (clip d’une piste déjà dans R2)</option><option value="album">Album / EP (plusieurs pistes)</option></select>
+      <select id="f_mode"><option value="single">Single (piste + cover)</option><option value="snippet">Snippets (extraits d’une piste déjà dans R2)</option><option value="video">ISRC vidéo (clip d’une piste déjà dans R2)</option><option value="album">Créer un album/EP et ses singles satellites</option><option value="satellites">Singles satellites depuis un album/EP existant</option></select>
     </label>
+    <div id="existingSatBox" class="hint" hidden><b>Singles satellites depuis une release existante</b><br>Dans R2, ouvre l’album ou l’EP déjà créé (même s’il est déjà sorti), puis lance le parcours. Auto R2 lit ses pistes, vérifie leurs artistes et te montre celles qui ont un featuring avant toute création. Il ne recrée pas l’album.</div>
+    <div data-standard>
     <label id="isrcBox" hidden><span id="isrcLabel">ISRC de la piste complète</span> <small id="isrcHint">(obligatoire : l’extension retrouve la piste dans R2 et reprend son titre tel quel ; c’est elle qui est dupliquée, avec son work)</small><input id="f_srcIsrc" placeholder="ex. GB2DY2614066"></label>
     <div id="vidBox" hidden>
       <label>Catégorie
@@ -65,6 +67,8 @@
     <label data-novid>Genre <small>(facultatif — vide = celui de la sortie copiée)</small><input id="f_genre" placeholder="ex. Hip Hop"></label>
     <div id="albBox" hidden>
       <p class="hint"><b>Album :</b> la release est copiée en <b>eAlbum Audio</b>, puis une piste est créée par titre, dans l’ordre ci-dessous (ISRC fourni ou généré, durée, crédits propres à chaque piste), la cover est faite, et tout est rattaché. Si ça s’arrête au milieu, « Reprendre » continue sans recréer ce qui existe.</p>
+      <p class="hint"><b>Au lancement :</b> création de l’album/EP, puis proposition des singles satellites détectés. Pour partir d’une release déjà créée, choisis le second mode « Singles satellites… » en haut.</p>
+      <label class="chk"><input id="f_satelliteAfterAlbum" type="checkbox" checked> Créer les singles satellites après l’album / EP</label>
       <label>Version de l’album <small>(facultatif)</small><input id="f_albumVersion" placeholder="ex. Deluxe"></label>
       <div id="albRecap" class="recap"></div>
       <div id="tracks"></div>
@@ -73,6 +77,7 @@
     <label data-nosnip data-noalb class="chk"><input id="f_isrcAuto" type="checkbox" checked> ISRC à générer (3rd Party + Auto-Generate)</label>
     <label data-nosnip data-noalb id="isrcGivenBox" hidden>ISRC fourni <small>(saisi tel quel dans R2 : 3rd Party, sans Auto-Generate)</small><input id="f_isrc" placeholder="ex. GB2DY2614999"></label>
     <p class="hint" id="extra"></p>
+    </div>
   </section>
 
   <section class="card">
