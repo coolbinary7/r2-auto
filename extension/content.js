@@ -1902,12 +1902,45 @@
       await saveAndCheck('img#img_saveReleaseButton', 'la release');
       await done(N + 5);
     }
-    const sats = await runSatelliteSingles(job, data, run, tracks);
+    const sats = job.createSatellites === false ? [] : await runSatelliteSingles(job, data, run, tracks);
     run.finished = true; await saveRun(run);
     await rememberProject(job);
     const res = tracks.map((t, k) => `${k + 1}. ${t.title}${run.tracks[k] && run.tracks[k].isrc ? ' (' + run.tracks[k].isrc + (run.tracks[k].existing ? ', existante' : '') + ')' : ''}`).join(' · ');
     const extra = notes.length ? ' À vérifier : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
     return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${sats.length ? ' Singles satellites : ' + sats.join(', ') + '.' : ''}${extra} Vérifie, puis fais toi-même les Submit Release.`;
+  }
+
+  // ---------- Singles satellites depuis un album / EP existant ----------
+  async function runExistingSatelliteSingles(job, data, resume) {
+    const ready = () => screen() === 'release' && !!titleValue() && !/\[copy\]/i.test(titleValue());
+    if (!ready()) {
+      const r = await pause('Dans R2, ouvre l’album ou l’EP existant (double-clic dans RELEASES). Je lis ses pistes dès qu’il s’affiche.', () => ready());
+      if (r === 'stop') throw new Stop();
+    }
+    await waitIdle(); await sleep(500);
+    const title = titleValue();
+    await showTracks();
+    const rows = await waitTracks(12000);
+    if (!rows.length) throw new Error('Aucune piste lisible dans la release ouverte ; sélectionne un album ou un EP dans R2.');
+    await openTab('tabBar_releases_contributors_tab_div_a', () => vis('img#img_primary_contributors_add') || vis('img#img_primary_contributors_delete'), 'Contributors de la release');
+    const artists = primaryRowsInfo().filter(x => x.artist && !x.featuring).map(x => x.name);
+    const matching = releaseList().filter(r => norm(r.title) === norm(title));
+    let source = matching.length === 1 ? matching[0] : matching.find(r => artists.length && artists.some(a => r.names.includes(norm(a))));
+    if (!source) throw new Error('Release ambiguë ou non identifiée ; sélectionne une release dont le titre est unique dans R2.');
+    if (!artists.length) throw new Error('Artiste principal non identifié dans les Primary Contributors de la release ; vérifie-la dans R2.');
+    const tracks = rows.map(x => ({ title: x.title, version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: x.isrc || '', duration: '', genre: '' }));
+    const sig = tracks.map(t => norm(t.title) + '|' + norm(t.isrc)).join('#');
+    const prev = data.state.run;
+    const run = (resume && prev && prev.satellitesOnly && prev.sourceReleaseId === source.id && prev.sig === sig)
+      ? prev : { album: true, satellitesOnly: true, title, sig, sourceReleaseId: source.id, mainArtists: artists, stage: tracks.length + 5, tracks: tracks.map(t => ({ resCode: t.isrc })), sats: {} };
+    if (!resume) await browser.storage.local.set({ [STATE]: { steps: {}, run } });
+    run.mainArtists = artists;
+    run.sourceReleaseId = source.id;
+    const runData = { ...data, set: { ...data.set, configuration: data.set.configuration || 'eSingle Audio' } };
+    const result = await runSatelliteSingles({ ...job, mode: 'album', title, artist: artists[0], mainArtists: artists, tracks }, runData, run, tracks);
+    run.finished = true; await saveRun(run);
+    if (result.length) return 'Terminé : ' + result.length + ' single(s) satellite(s) créé(s) depuis « ' + title + ' » : ' + result.join(', ') + '. L’album existant n’a pas été recréé. Vérifie, puis fais toi-même les Submit Release.';
+    return run.satellitesSkipped ? 'Création annulée pour « ' + title + ' ». Aucun satellite n’a été créé.' : 'Aucune piste avec featuring détecté dans « ' + title + ' ».';
   }
 
   // ---------- Singles satellites : une release single par piste en featuring ----------
@@ -1917,16 +1950,45 @@
     const can = await canonFn();
     run.sats = run.sats || {};
     const made = [];
+    // Relire les crédits des pistes reprises et interrompre si la ressource n'est pas certaine.
+    for (let k = 0; k < tracks.length; k++) {
+      const info = run.tracks[k] = run.tracks[k] || {};
+      if (info.primary && info.primary.length) continue;
+      const t = tracks[k];
+      let nodes = info.resCode ? resourceList().filter(r => !r.cover && String(r.code).toUpperCase() === String(info.resCode).toUpperCase()) : [];
+      if (!nodes.length) nodes = resourceList().filter(r => !r.cover && norm(r.title) === norm(t.title));
+      const node = nodes.length === 1 ? nodes[0] : null;
+      if (!node) {
+        await until(() => screen() === 'resourceAudio' && titleIs(t.title), 500,
+          'Ressource non identifiée avec certitude pour « ' + t.title + ' ». Ouvre manuellement la bonne piste dans RESOURCES ; je reprends quand son titre s’affiche.');
+      } else { await openNode(node.el); await waitIdle(); }
+      if (!(screen() === 'resourceAudio' && titleIs(t.title))) throw new Error('Ressource ouverte différente de « ' + t.title + ' » ; sélection manuelle requise.');
+      const prim = await readResourcePrimaryArtists();
+      if (!prim.length) throw new Error('Primary Contributors introuvables pour « ' + t.title + ' » ; vérifie la ressource dans R2 puis reprends.');
+      info.primary = prim; info.resCode = info.resCode || (node && node.code) || '';
+      await saveRun(run);
+    }
+    const candidates = tracks.map((t, k) => {
+      const prim = (run.tracks[k] || {}).primary || [];
+      const mains = [...(job.mainArtists || []), job.artist, t.artist].filter(Boolean).map(can);
+      return ((t.feats || []).length || prim.some(n => !mains.includes(can(n)))) ? k : -1;
+    }).filter(k => k >= 0);
+    if (candidates.length && !run.satConfirmed) {
+      const list = candidates.map(k => '• ' + tracks[k].title + ' — ' + (run.tracks[k].primary || []).join(', ')).join('\n');
+      const answer = await choose('Pistes avec featuring détecté :\n' + list + '\n\nConfirmer la création des singles satellites ?', [['createSatellites', 'Créer les singles'], ['skipSatellites', 'Annuler cette partie']]);
+      if (answer !== 'createSatellites') { run.satellitesSkipped = true; await saveRun(run); return []; }
+      run.satConfirmed = true; await saveRun(run);
+    }
     for (let k = 0; k < tracks.length; k++) {
       const t = tracks[k], info = run.tracks[k] || {};
       const prim = info.primary || [];
-      const mains = [job.artist, t.artist].filter(Boolean).map(can);
+      const mains = [...(job.mainArtists || []), job.artist, t.artist].filter(Boolean).map(can);
       const others = prim.filter(n => !mains.includes(can(n)));
       if (!(t.feats || []).length && !others.length) continue;
       const sat = run.sats[k] = run.sats[k] || {};
       const label = `Single satellite « ${t.title} »`;
       if (sat.done) { made.push(t.title); continue; }
-      const names = [job.artist, t.artist, ...(t.feats || []), ...prim];
+      const names = [...(job.mainArtists || []), job.artist, t.artist, ...(t.feats || []), ...prim];
       // une release single de ce titre existe déjà (sortie avant l'album) : on ne la recrée pas
       if (!sat.copied) {
         const already = releaseList().find(r => norm(r.title) === norm(t.title) && !/\[copy\]/i.test(r.title) && r.names.includes(norm(job.artist)));
@@ -1935,7 +1997,7 @@
       // 1. copie de la release album (configuration single)
       if (!sat.copied) {
         say(`${label} : copie de la release album…`);
-        const alb = newReleaseNode(job, run.modelId || 0);
+        const alb = (run.sourceReleaseId && releaseList().find(r => r.id === run.sourceReleaseId)) || newReleaseNode(job, run.modelId || 0);
         if (screen() !== 'copyRelease') {
           if (alb) for (let i = 0; i < 2 && screen() !== 'copyRelease'; i++) { await contextCopy(alb.el); await waitScreen('copyRelease', 8000); }
           await until(() => screen() === 'copyRelease', 500, `Fais clic droit → Copy sur la release album « ${job.title} » : je crée le single « ${t.title} » à partir d’elle.`);
@@ -2023,6 +2085,7 @@
       if (!job.genre && c.defaults.genre) job.genre = c.defaults.genre;
     } catch (e) { log('carnet illisible : ' + e.message); }
     if (job.mode === 'video') return runVideo(job, resume);
+    if (job.mode === 'satellites') return runExistingSatelliteSingles(job, data, resume);
     if (job.mode === 'album') return runAlbum(job, data, resume);
     const SNIP = job.mode === 'snippet';
     if (SNIP) job.srcIsrc = String(job.srcIsrc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
