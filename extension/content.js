@@ -1990,15 +1990,29 @@
       const label = `Single satellite « ${t.title} »`;
       if (sat.done) { made.push(t.title); continue; }
       const names = [...prim, ...(t.feats || [])];
-      // une release single de ce titre existe déjà (sortie avant l'album) : on ne la recrée pas
+      // Une release single existante ou une copie interrompue est reprise au lieu d'être dupliquée.
+      if (!sat.copied && sat.copyStartedAt) {
+        const pending = releaseList().filter(r => r.id > (sat.copyStartId || 0) && /\[copy\]/i.test(r.title)
+          && norm(r.title.replace(/\s*\[copy\]\s*/ig, '')) === norm(run.sourceReleaseTitle || job.title))
+          .sort((a, b) => b.id - a.id)[0];
+        if (pending) {
+          await openNode(pending.el); await waitIdle();
+          await until(() => screen() === 'release' && /\[copy\]/i.test(titleValue()), 10000, 'Ouvre la copie interrompue de l’album dans R2.');
+          sat.copied = true; sat.copyAt = Date.now(); await saveRun(run);
+        }
+      }
       if (!sat.copied) {
         const already = releaseList().find(r => norm(r.title) === norm(t.title) && !/\[copy\]/i.test(r.title) && r.names.includes(norm(job.artist)));
         if (already) { log(`${label} : une release « ${already.title} » existe déjà (${already.upc}) : pas de satellite`); notes.push(`${label} non créé : la release « ${already.title} » existe déjà`); sat.done = true; sat.skipped = true; await saveRun(run); continue; }
       }
-      // 1. copie de la release album (configuration single)
+      // 1. Copie de la release album (configuration single), avec repérage durable d'une copie inachevée.
       if (!sat.copied) {
         say(`${label} : copie de la release album…`);
         const alb = (run.sourceReleaseId && releaseList().find(r => r.id === run.sourceReleaseId)) || newReleaseNode(job, run.modelId || 0);
+        sat.copyStartedAt = Date.now();
+        sat.copyStartId = Math.max(0, ...releaseList().map(r => r.id || 0));
+        run.sourceReleaseTitle = alb && alb.title || job.title;
+        await saveRun(run);
         if (screen() !== 'copyRelease') {
           if (alb) for (let i = 0; i < 2 && screen() !== 'copyRelease'; i++) { await contextCopy(alb.el); await waitScreen('copyRelease', 8000); }
           await until(() => screen() === 'copyRelease', 500, `Fais clic droit → Copy sur la release album « ${job.title} » : je crée le single « ${t.title} » à partir d’elle.`);
