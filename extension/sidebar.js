@@ -18,7 +18,7 @@ const DEFAULTS = {
   fixYears: true
 };
 
-const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc'];
+const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc', 'satelliteFromExisting'];
 const LABELS = { isrc: 'ISRC (audio)', snippets: 'durées des snippets', title: 'titre', artist: 'artiste', feats: 'featurings', date: 'date', writers: 'auteurs', producers: 'producteurs', mix: 'mix & master', duration: 'durée' };
 
 function readJob() {
@@ -42,6 +42,7 @@ function readJob() {
     isrc: $('#f_isrcAuto').checked ? '' : $('#f_isrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     tracks: $('#f_mode').value === 'album' ? currentTracks : undefined,
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
+    createSatellites: $('#f_mode').value === 'album' ? $('#f_satelliteAfterAlbum').checked : undefined,
     toConfirm: currentConfirm,
     extra: currentExtra
   };
@@ -59,7 +60,8 @@ function showJob(j) {
   $('#f_mix').value = (j.mix || []).join('\n');
   $('#f_duration').value = j.duration || '';
   $('#f_genre').value = j.genre || '';
-  $('#f_mode').value = ['snippet', 'video', 'album'].includes(j.mode) ? j.mode : 'single';
+  $('#f_mode').value = ['snippet', 'video', 'album', 'satellites'].includes(j.mode) ? j.mode : 'single';
+  $('#f_satelliteAfterAlbum').checked = j.createSatellites !== false;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
   $('#f_albumVersion').value = j.mode === 'album' ? (j.version || '') : '';
   $('#f_videoVersion').value = j.videoVersion || versionOfCat(j.videoCategory || 'Official Music Video'); $('#f_videoCategory').value = j.videoCategory || 'Official Music Video';
@@ -87,7 +89,9 @@ function showJob(j) {
 }
 
 function showMode() {
-  const m = $('#f_mode').value, snip = m === 'snippet', vid = m === 'video';
+  const m = $('#f_mode').value, snip = m === 'snippet', vid = m === 'video', satOnly = m === 'satellites';
+  $('#existingSatBox').hidden = !satOnly;
+  document.querySelectorAll('[data-standard]').forEach(el => { el.hidden = satOnly; });
   $('#snipBox').hidden = !snip;
   $('#vidBox').hidden = !vid;
   $('#isrcBox').hidden = !(snip || vid);
@@ -97,6 +101,7 @@ function showMode() {
   document.querySelectorAll('[data-novid]').forEach(el => { el.hidden = vid; });
   const alb = m === 'album';
   $('#albBox').hidden = !alb;
+  if (satOnly) { $('#f_title').value = ''; $('#f_artist').value = ''; }
   document.querySelectorAll('[data-noalb]').forEach(el => { el.hidden = el.hidden || alb; });
   $('#titleLab').textContent = alb ? 'Titre de l’album' : 'Titre';
   if (alb && !currentTracks.length) currentTracks.push({ title: '', version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: '', duration: '', genre: '' });
@@ -254,7 +259,7 @@ browser.storage.onChanged.addListener((ch) => { if (ch[STATE]) showState(ch[STAT
 async function sendCmd(name) {
   await save();
   const j = readJob();
-  if (!['album', 'snippet', 'video'].includes(j.mode) && j.isrcAuto === false && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.isrc || '')) { $('#runMsg').textContent = 'ISRC fourni manquant ou invalide (12 caractères, ex. GB2DY2614999) : saisis-le ou recoche « ISRC à générer ».'; return; }
+  if (j.mode !== 'satellites' && !['album', 'snippet', 'video'].includes(j.mode) && j.isrcAuto === false && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.isrc || '')) { $('#runMsg').textContent = 'ISRC fourni manquant ou invalide (12 caractères, ex. GB2DY2614999) : saisis-le ou recoche « ISRC à générer ».'; return; }
   if (j.mode === 'album') {
     const probs = R2Parse.albumProblems(j);
     if (probs.length) { drawTracks(); $('#runMsg').textContent = 'Album pas prêt : ' + probs.map(p => (p.track ? 'piste ' + p.track + ' : ' : '') + p.msg).join(' ; ') + '.'; return; }
