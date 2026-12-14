@@ -41,6 +41,7 @@ function readJob() {
     isrcAuto: $('#f_isrcAuto').checked,
     isrc: $('#f_isrcAuto').checked ? '' : $('#f_isrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     tracks: $('#f_mode').value === 'album' ? currentTracks : undefined,
+    satelliteFeats: $('#f_satelliteFeats').value.split('\n').map(line => { const i = line.indexOf('|'); return i < 0 ? null : { title: line.slice(0, i).trim(), feats: line.slice(i + 1).split(/[,;]/).map(x => x.trim()).filter(Boolean) }; }).filter(Boolean),
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
     createSatellites: $('#f_mode').value === 'album' ? $('#f_satelliteAfterAlbum').checked : undefined,
     toConfirm: currentConfirm,
@@ -61,6 +62,7 @@ function showJob(j) {
   $('#f_duration').value = j.duration || '';
   $('#f_genre').value = j.genre || '';
   $('#f_mode').value = ['snippet', 'video', 'album', 'satellites'].includes(j.mode) ? j.mode : 'single';
+  $('#f_satelliteFeats').value = (j.satelliteFeats || []).map(x => x.title + ' | ' + (x.feats || []).join(', ')).join('\n');
   $('#f_satelliteAfterAlbum').checked = j.createSatellites !== false;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
   $('#f_albumVersion').value = j.mode === 'album' ? (j.version || '') : '';
