@@ -33,7 +33,7 @@
     <label>Type de sortie
       <select id="f_mode"><option value="single">Single (piste + cover)</option><option value="snippet">Snippets (extraits d’une piste déjà dans R2)</option><option value="video">ISRC vidéo (clip d’une piste déjà dans R2)</option><option value="album">Créer un album/EP et ses singles satellites</option><option value="satellites">Singles satellites depuis un album/EP existant</option></select>
     </label>
-    <div id="existingSatBox" class="hint" hidden><b>Singles satellites depuis une release existante</b><br>Dans R2, ouvre l’album ou l’EP déjà créé (même s’il est déjà sorti), puis lance le parcours. Auto R2 lit ses pistes, vérifie leurs artistes et te montre celles qui ont un featuring avant toute création. Il ne recrée pas l’album.</div>
+    <div id="existingSatBox" class="hint" hidden><b>Singles satellites depuis une release existante</b><br>Dans R2, ouvre l’album ou l’EP déjà créé (même s’il est déjà sorti), puis lance le parcours. Auto R2 lit ses pistes, vérifie leurs artistes et te montre celles qui ont un featuring avant toute création. Il ne recrée pas l’album.<br><label>Featurings confirmés par le mail ou la tracklist <small>(facultatif, une piste par ligne : Titre | Artiste 1, Artiste 2)</small><textarea id="f_satelliteFeats" rows="3" placeholder="Titre de la piste | Artiste invité"></textarea></label></div>
     <div data-standard>
     <label id="isrcBox" hidden><span id="isrcLabel">ISRC de la piste complète</span> <small id="isrcHint">(obligatoire : l’extension retrouve la piste dans R2 et reprend son titre tel quel ; c’est elle qui est dupliquée, avec son work)</small><input id="f_srcIsrc" placeholder="ex. GB2DY2614066"></label>
     <div id="vidBox" hidden>
