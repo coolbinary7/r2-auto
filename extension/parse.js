@@ -32,6 +32,8 @@
     const flagged = /a confirmer|a preciser|a definir|a venir|tbc|tbd|to be confirmed|\?\s*$/.test(norm(v));
     // « (vidéo seulement) », « (vide = celui de l'album) », « (lien) » : consignes du modèle, pas des valeurs
     if (/^\s*\([^)]*\)\s*$/.test(v)) return { value: '', flagged: false };
+    // « voir crédits par titre ci-dessous », « cf. plus bas » : renvoi, pas une valeur
+    if (/^\s*(voir|cf\.?|see)\b/i.test(v) || /ci-?dessous|plus bas|par titre/i.test(v) && !/[,&]/.test(v.replace(/\([^)]*\)/g, ''))) return { value: '', flagged: false };
     const value = v.replace(/\(?\s*(à|a)\s+(confirmer|préciser|preciser|définir|definir|venir)\s*\)?/ig, '').replace(/\(?\s*(tbc|tbd|n\/a)\s*\)?/ig, '').replace(/\s+/g, ' ').trim();
     return { value, flagged };
   }
@@ -47,7 +49,8 @@
     ['duration', /^(duree|duration|duree du titre|duree de la piste|temps)$/],
     ['title', /^(titre|title|nom du titre|single|titre du son|titre de la piste)$/],
     ['artists', /^(artistes|artists|interpretes)$/],
-    ['artist', /^(artiste principal|artiste|main artist|artist|artiste\(s\))$/],
+    ['artist', /^(artiste principal|artiste|main artist|artist|artiste\(s\)|artiste interprete|interprete principal|interprete)$/],
+    ['prodmix', /^(production et ingenierie( du son)?|prod(uction)? (et|&|\/) ?(ingenierie|ingenieur)( du son)?|production et mix(age)?|production (et|&|\/) ?mix ?(\/|et|&)? ?master)$/],
     ['mode', /^(type de sortie|type|format|type de release)$/],
     ['version', /^(version|version title|titre de version)$/],
     ['snippets', /^(durees?( des (snippets?|extraits?))?|snippets?|extraits?|durees? snippets?)$/],
@@ -86,12 +89,15 @@
   function videoCategoryOf(v) { const n = norm(v); const hit = VIDEO_CATS.find(c => n === norm(c[0]) || c[2].test(n)); return hit ? hit[0] : ''; }
   const keyOf = (t) => { const k = norm(t).replace(/\s+/g, ' ').replace(/[\s:：]+$/, ''); const hit = KEYS.find(([, re]) => re.test(k)); return hit ? hit[0] : null; };
   const LIST = new Set(['feats', 'writers', 'mix', 'producers', 'artists']);
+  const NOTE = /\s*\((?:\d+\s*titres?|tous les titres|production[^)]*|prod[^)]*|ingenierie[^)]*|ingénierie[^)]*|mix[^)]*|beat[^)]*|compo[^)]*|auteur[^)]*|paroles[^)]*|sur [^)]*|titres? [^)]*)\)/gi;
 
   function put(out, field, rawValue) {
-    const { value, flagged } = clean(rawValue);
+    let { value, flagged } = clean(rawValue);
     if (!value) return;
     if (flagged) out.toConfirm.push(field);
+    if (field === 'prodmix') { put(out, 'producers', rawValue); put(out, 'mix', rawValue); return; }
     if (LIST.has(field)) {
+      value = value.replace(NOTE, '').trim(); if (!value) return;
       // « 1er prod Shado », « 2e prod Nokuji » → Shado, Nokuji
       const v = value.replace(/^\s*\d+\s*(?:er|ere|re|e|eme|ème|nd|nde)?\s+(?:prod(?:ucteur|uction)?|beat(?:maker)?)?\s*[:\-–]?\s*|^\s*\d+\s*(?:er|ere|re|e|eme|ème|nd|nde)?\s*(?:prod(?:ucteur|uction)?|beat(?:maker)?)\s*[:\-–]?\s*/i, '');
       out[field] = out[field].concat(splitNames(v));
@@ -239,6 +245,15 @@
     const lines = clean0.split(/\r?\n/);
     const marks = [];
     lines.forEach((l, i) => { const m = l.replace(/^\s*#{1,6}\s*/, '').match(TRACK_MARK); if (m && !/[:：]/.test(l.split(m[1])[0])) marks.push({ i, no: +m[1], inline: (m[2] || '').replace(/^[:\-–\s]+/, '').trim() }); });
+    // « 01 — Question bête » (sections numérotées sans le mot PISTE), si le mail est un album/EP ou annonce des crédits par titre
+    if (!marks.length) {
+      const NUM = /^\s*0*(\d{1,3})\s*[—–\-.)]\s+(\S[^:：]{0,100})$/;
+      const nm = [];
+      lines.forEach((l, i) => { const m = l.replace(/^\s*#{1,6}\s*/, '').match(NUM); if (m) nm.push({ i, no: +m[1], inline: m[2].trim() }); });
+      const seq = nm.length >= 2 && nm.every((m, k) => m.no === k + 1);
+      const albumish = /type de sortie\s*[:：]\s*[^\n]*(album|\bep\b)|cr[ée]dits par titre|tracklist|liste des titres/i.test(clean0);
+      if (seq && albumish) nm.forEach(m => marks.push(m));
+    }
     if (!marks.length) return null;
     const common = parseMail(lines.slice(0, marks[0].i).join('\n'));
     const tracks = marks.map((mk, k) => {
@@ -253,6 +268,10 @@
     common.mode = 'album';
     common.title = common.albumTitle || common.title;
     common.version = common.albumVersion || (common.albumTitle ? '' : common.version);
+    // « Artiste interprète » d'une piste = l'artiste de l'album : vide (= celui de l'album)
+    tracks.forEach(t => { if (t.artist && norm(t.artist) === norm(common.artist)) t.artist = ''; });
+    // crédits donnés une fois pour tout l'album : chaque piste sans crédit propre les reprend
+    for (const k of ['writers', 'producers', 'mix']) if ((common[k] || []).length) tracks.forEach(t => { if (!t[k].length) t[k] = common[k].slice(); });
     common.tracks = tracks;
     common.toConfirm = common.toConfirm.filter(k => k !== 'writers');
     return common;
