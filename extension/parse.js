@@ -20,6 +20,9 @@
     if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(m[2])}-${pad(m[1])}`;
     m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
     if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    // « 19/12 » sans année : la prochaine fois que cette date arrive
+    m = t.match(/(?:^|[^\d])(\d{1,2})[\/.](\d{1,2})(?![\/.\d])/);
+    if (m && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= 31) { const now = new Date(); let y = now.getFullYear(); if (new Date(y, m[2] - 1, +m[1]) < new Date(y, now.getMonth(), now.getDate() - 30)) y++; return `${y}-${pad(m[2])}-${pad(m[1])}`; }
     return '';
   }
 
@@ -247,21 +250,51 @@
     lines.forEach((l, i) => { const m = l.replace(/^\s*#{1,6}\s*/, '').match(TRACK_MARK); if (m && !/[:：]/.test(l.split(m[1])[0])) marks.push({ i, no: +m[1], inline: (m[2] || '').replace(/^[:\-–\s]+/, '').trim() }); });
     // « 01 — Question bête » (sections numérotées sans le mot PISTE), si le mail est un album/EP ou annonce des crédits par titre
     if (!marks.length) {
-      const NUM = /^\s*0*(\d{1,3})\s*[—–\-.)]\s+(\S[^:：]{0,100})$/;
+      const NUM = /^\s*(?:piste\s*|track\s*)?0*(\d{1,3})\s*[—–\-.)]\s+(\S.{0,120})$/i;
+      const ISRC = /[A-Z]{2}[\s-]?[A-Z0-9]{3}[\s-]?\d{2}[\s-]?\d{5}/i;
       const nm = [];
-      lines.forEach((l, i) => { const m = l.replace(/^\s*#{1,6}\s*/, '').match(NUM); if (m) nm.push({ i, no: +m[1], inline: m[2].trim() }); });
-      const seq = nm.length >= 2 && nm.every((m, k) => m.no === k + 1);
-      const albumish = /type de sortie\s*[:：]\s*[^\n]*(album|\bep\b)|cr[ée]dits par titre|tracklist|liste des titres/i.test(clean0);
+      lines.forEach((l, i) => {
+        const m = l.replace(/^\s*[-•*#]+\s*/, '').trim().match(NUM); if (!m) return;
+        let rest = m[2].trim(), isrc = '', dur = '';
+        // « TITRE : ISRC », « TITRE – ISRC – 3:12 », « TITRE (ISRC) »
+        const ci = rest.search(/\s*[:：]\s*/);
+        if (ci > 0) {
+          const after = rest.slice(ci).replace(/^\s*[:：]\s*/, '');
+          if (keyOf(rest.slice(0, ci))) return;            // « 1. Titre : … » = un champ, pas une piste
+          const im = after.match(ISRC), dm = after.match(/\b(\d{1,2}:\d{2})\b/);
+          if (im || dm || !after.trim()) { isrc = im ? im[0].replace(/[\s-]/g, '').toUpperCase() : ''; dur = dm ? dm[1] : ''; rest = rest.slice(0, ci); }
+        } else {
+          const im = rest.match(ISRC);
+          if (im) { isrc = im[0].replace(/[\s-]/g, '').toUpperCase(); rest = rest.replace(im[0], ''); }
+          const dm = rest.match(/\b(\d{1,2}:\d{2})\b/); if (dm) { dur = dm[1]; rest = rest.replace(dm[0], ''); }
+        }
+        rest = rest.replace(/[\s\-–—|()\[\]]+$/, '').replace(/\(\s*\)/g, '').trim();
+        if (rest) nm.push({ i, no: +m[1], inline: rest, isrc, dur });
+      });
+      const seq = new Set(nm.map(m => m.no)).size >= 2;  // numéros répétés permis (liste des titres puis crédits par titre)
+      const albumish = /\balbum\b|\bep\b|cr[ée]dits par titre|tracklist|track list|liste des titres|\btitres\b/i.test(clean0);
       if (seq && albumish) nm.forEach(m => marks.push(m));
     }
     if (!marks.length) return null;
     const common = parseMail(lines.slice(0, marks[0].i).join('\n'));
-    const tracks = marks.map((mk, k) => {
-      const body = lines.slice(mk.i + 1, k + 1 < marks.length ? marks[k + 1].i : lines.length).join('\n');
-      const p = parseMail(body);
+    const tracks0 = marks.map((mk, k) => {
+      const end = k + 1 < marks.length ? marks[k + 1].i : lines.length;
+      // le corps d'une piste s'arrête à une ligne vide suivie d'un titre de section (« CRÉDITS PAR TITRE »)
+      let stop = end; for (let j = mk.i + 1; j < end; j++) if (!lines[j].trim() && lines[j + 1] && /^[^:：a-z]{4,}$/.test(lines[j + 1].trim()) && !keyOf(lines[j + 1])) { stop = j; break; }
+      const p = parseMail(lines.slice(mk.i + 1, stop).join('\n'));
       const inline = keyOf((mk.inline.split(/[:：]/)[0] || '')) ? '' : mk.inline;
-      return trackOf(p, mk.no, inline);
+      const t = trackOf(p, mk.no, inline);
+      if (mk.isrc && !t.isrc) t.isrc = mk.isrc;
+      if (mk.dur && !t.duration) { const d = mk.dur.split(':'); t.duration = `0:${pad(+d[0])}:${d[1]}`; }
+      return t;
     });
+    // même numéro deux fois (liste des titres + crédits par titre) : une seule piste
+    const tracks = [];
+    for (const t of tracks0) {
+      const o = tracks.find(x => x.no === t.no);
+      if (!o) { tracks.push(t); continue; }
+      for (const k of Object.keys(t)) { if (Array.isArray(t[k])) { if (!o[k].length) o[k] = t[k]; } else if (!o[k] && t[k]) o[k] = t[k]; }
+    }
     return finishAlbum(common, tracks);
   }
   function finishAlbum(common, tracks) {

@@ -169,7 +169,7 @@ $('#parse').addEventListener('click', async () => {
   if (job.mode === 'snippet' && !job.srcIsrc) missing.push('isrc');
   if (job.mode === 'snippet' && !(job.snippets || []).length) missing.push('snippets');
   if (!job.writers.length && !['snippet', 'video'].includes(job.mode)) missing.push('writers');
-  const notes = (p.notes || []).concat(p.mode === 'album' ? ['type « album » sans sections « PISTE 01, 02… » : utilise le modèle album (Type de sortie : Album)'] : []);
+  const notes = (p.notes || []).concat(p.mode === 'album' ? ['album : je n’ai pas trouvé la liste des titres (lignes « 01 — Titre » ou « PISTE 01 ») ; ajoute les pistes à la main ou envoie ce mail à Claude pour que je l’apprenne'] : []);
   $('#parseMsg').style.color = missing.length ? 'var(--red)' : '';
   $('#parseMsg').textContent = (missing.length
     ? 'Pas trouvé : ' + missing.map(k => LABELS[k] || k).join(', ') + '. Complète à la main (ou demande un mail au format modèle).'
