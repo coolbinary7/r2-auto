@@ -40,7 +40,7 @@ function readJob() {
     videoIsrc: $('#f_videoIsrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
     isrcAuto: $('#f_isrcAuto').checked,
     isrc: $('#f_isrcAuto').checked ? '' : $('#f_isrc').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
-    tracks: $('#f_mode').value === 'album' ? currentTracks : undefined,
+    tracks: ['album', 'satellites'].includes($('#f_mode').value) ? currentTracks : undefined,
     satelliteFeats: $('#f_satelliteFeats').value.split('\n').map(line => { const i = line.indexOf('|'); return i < 0 ? null : { title: line.slice(0, i).trim(), feats: line.slice(i + 1).split(/[,;]/).map(x => x.trim()).filter(Boolean) }; }).filter(Boolean),
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
     createSatellites: $('#f_mode').value === 'album' ? $('#f_satelliteAfterAlbum').checked : undefined,
@@ -101,6 +101,7 @@ function showMode() {
   $('#isrcHint').textContent = vid ? '(obligatoire : la vidéo est copiée de cette piste et lui est associée)' : '(obligatoire : l’extension retrouve la piste dans R2 et reprend son titre tel quel ; c’est elle qui est dupliquée, avec son work)';
   document.querySelectorAll('[data-nosnip]').forEach(el => { el.hidden = snip || vid; });
   document.querySelectorAll('[data-novid]').forEach(el => { el.hidden = vid; });
+  $('#mainGuide').hidden = vid || satOnly;
   const alb = m === 'album';
   $('#albBox').hidden = !alb;
   document.querySelectorAll('[data-noalb]').forEach(el => { el.hidden = el.hidden || alb; });
