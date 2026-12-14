@@ -1928,6 +1928,7 @@
     let source = matching.length === 1 ? matching[0] : matching.find(r => artists.length && artists.some(a => r.names.includes(norm(a))));
     if (!source) throw new Error('Release ambiguë ou non identifiée ; sélectionne une release dont le titre est unique dans R2.');
     if (!artists.length) throw new Error('Artiste principal non identifié dans les Primary Contributors de la release ; vérifie-la dans R2.');
+    if (!/album/i.test(source.cfg || '')) throw new Error('La release sélectionnée ne semble pas être un album ou un EP ; ouvre la bonne release puis reprends.');
     const tracks = rows.map(x => ({ title: x.title, version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: x.isrc || '', duration: '', genre: '' }));
     const sig = tracks.map(t => norm(t.title) + '|' + norm(t.isrc)).join('#');
     const prev = data.state.run;
@@ -1976,7 +1977,7 @@
     if (candidates.length && !run.satConfirmed) {
       const list = candidates.map(k => '• ' + tracks[k].title + ' — ' + (run.tracks[k].primary || []).join(', ')).join('\n');
       const answer = await choose('Pistes avec featuring détecté :\n' + list + '\n\nConfirmer la création des singles satellites ?', [['createSatellites', 'Créer les singles'], ['skipSatellites', 'Annuler cette partie']]);
-      if (answer !== 'createSatellites') { run.satellitesSkipped = true; await saveRun(run); return []; }
+      if (answer !== 'createSatellites') { await saveRun(run); throw new Stop(); }
       run.satConfirmed = true; await saveRun(run);
     }
     for (let k = 0; k < tracks.length; k++) {
@@ -1988,7 +1989,7 @@
       const sat = run.sats[k] = run.sats[k] || {};
       const label = `Single satellite « ${t.title} »`;
       if (sat.done) { made.push(t.title); continue; }
-      const names = [...(job.mainArtists || []), job.artist, t.artist, ...(t.feats || []), ...prim];
+      const names = [...prim, ...(t.feats || [])];
       // une release single de ce titre existe déjà (sortie avant l'album) : on ne la recrée pas
       if (!sat.copied) {
         const already = releaseList().find(r => norm(r.title) === norm(t.title) && !/\[copy\]/i.test(r.title) && r.names.includes(norm(job.artist)));
