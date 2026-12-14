@@ -106,6 +106,7 @@ function showMode() {
   if (alb && !currentTracks.length) currentTracks.push({ title: '', version: '', artist: '', feats: [], writers: [], producers: [], mix: [], isrc: '', duration: '', genre: '' });
   if (alb) setTimeout(drawTracks, 0);
   $('#vidGuide').hidden = !vid;
+  $('#satGuide').hidden = !satOnly;
 }
 function versionOfCat(cat) { const c = (R2Parse.VIDEO_CATS || []).find(x => x[0] === cat); return c ? c[1] : (cat || 'Official Music Video'); }
 $('#f_videoCategory').addEventListener('change', () => { $('#f_videoVersion').value = versionOfCat($('#f_videoCategory').value); save(); });
@@ -267,7 +268,7 @@ async function sendCmd(name) {
   } else if (j.mode === 'snippet') {
     if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(j.srcIsrc || '')) { $('#runMsg').textContent = 'Mode Snippets : indique l’ISRC de la piste complète (12 caractères, ex. GB2DY2614066). Le titre sera repris de R2.'; return; }
     if (!j.artist) { $('#runMsg').textContent = 'Remplis au moins l’artiste.'; return; }
-  } else if (!j.title || !j.artist) { $('#runMsg').textContent = 'Remplis au moins le titre et l’artiste.'; return; }
+  } else if (j.mode !== 'satellites' && (!j.title || !j.artist)) { $('#runMsg').textContent = 'Remplis au moins le titre et l’artiste.'; return; }
   const tabs = await browser.tabs.query({ url: '*://r2.umusic.net/*' }).catch(() => []);
   if (!tabs.length) { $('#runMsg').textContent = 'Ouvre d’abord R2 dans un onglet de cette fenêtre.'; return; }
   await browser.storage.local.set({ r2cmd: { name, t: Date.now() } });
