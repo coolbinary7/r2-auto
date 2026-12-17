@@ -1632,6 +1632,151 @@
     return (`Terminé ✓ ${vIsrc ? 'ISRC fourni' : 'ISRC généré'} · vidéo « ${run.title} - ${vVersion} »${code ? ' : ' + code : ''}. Associée à la piste ${isrc} (Assoc + Linked ISRCs).${notes.length ? ' À vérifier : ' + notes.join(' ; ') + '.' : ''}`);
   }
 
+  // ---------- Première sortie : tout créer de zéro (enregistrement du 17/12/2026, projet LAFEF DISTRIBUTION) ----------
+  // Ligne P / C : société « Indie » (Party ID 101920119 dans Identify) + « Distributed by Virgin Music Africa »
+  const LINE_CO = (set) => ({ name: set.lineCompany || 'Indie', partyId: set.lineCompanyId || '101920119', text: set.lineLicensing || 'Distributed by Virgin Music Africa' });
+  const selIf = (id, v) => { const el = $id(id); if (el && visible(el)) { try { setSelect(el, v); return true; } catch (e) { log(`${id} : ${e.message}`); } } return false; };
+  async function comboIf(id, v, label) { const el = $id(id); if (el && visible(el) && norm(el.value) !== norm(v)) return setCombo(id, v, label, { optional: true }); return true; }
+  function setDate(prefix, ymd) {
+    const [y, m, d] = ymd.split('-');
+    if ($id(prefix + '_month')) setSelect($id(prefix + '_month'), MONTHS[+m - 1]);
+    if ($id(prefix + '_day')) setText($id(prefix + '_day'), String(+d));
+    if ($id(prefix + '_year')) setText($id(prefix + '_year'), y);
+  }
+  const ymd = (dt) => `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  // société (P-Line / C-Line) : saisie + Tab → Identify → Select sur la bonne fiche (Party ID)
+  async function pickCompany(id, co) {
+    const el = $id(id);
+    if (!el || !visible(el)) { log(`${id} absent`); return; }
+    if (norm(el.value) === norm(co.name)) return;
+    const wantId = 'c' + Date.now();
+    await browser.storage.local.set({ 'r2auto-idwant': { id: wantId, name: co.name, names: [co.name], partyId: co.partyId, ts: Date.now() } });
+    try { el.focus(); } catch (e) { /* rien */ }
+    setText(el, co.name);
+    pressKey(el, 'Tab'); fire(el, 'change'); blur(el);
+    const idf = await waitFor(identifyFrame, 6000);
+    if (idf) {
+      say(`Identify : société ${co.name} (Party ID ${co.partyId})…`);
+      if (!await waitFor(() => !identifyFrame(), 30000)) {
+        const r = await pause(`Choisis la société « ${co.name} » dans Identify (Party ID ${co.partyId}, bouton Select). Je continue dès que c’est fait.`, () => !identifyFrame());
+        if (r === 'stop') throw new Stop();
+      }
+      await sleep(800);
+    } else log(`Identify ne s’est pas ouvert pour ${co.name} (${id})`);
+    await browser.storage.local.remove('r2auto-idwant');
+  }
+  async function confirmYes() { const y = await waitFor(() => vis('a#yesButton'), 3000); if (y) { click(y); await sleep(600); await waitIdle(); } }
+  async function openFolder(rx) {
+    const td = treeRows().find(t => rx.test(txt(t)));
+    if (!td) return false;
+    const el = td.querySelector('span') || td;
+    await openNode(el); await sleep(700); await waitIdle();
+    return true;
+  }
+  async function explicitOf(job, run) {
+    if (run.explicit) return run.explicit;
+    if (job.explicit) return (run.explicit = job.explicit);
+    const r = await choose(`Parental Advisory de « ${job.title} » ?`, [['Explicit', 'Explicit'], ['Non-Applicable', 'Non explicite (Non-Applicable)'], ['Edited', 'Edited (version clean)']]);
+    if (r === 'stop') throw new Stop();
+    run.explicit = r; await saveRun(run);
+    return r;
+  }
+  async function scratchRelease(job, set, run) {
+    const co = LINE_CO(set);
+    say(`Première sortie : nouvelle release « ${job.title} »…`);
+    await ensureProject(job);
+    if (!(screen() === 'release' && (!titleValue() || titleIs(job.title)))) {
+      await until(() => treeRows().some(t => /^RELEASES\s*\(/i.test(txt(t))), 500, `Ouvre le projet de ${job.artist} (où la release doit être créée), je continue dès qu’il est affiché.`);
+      await openFolder(/^RELEASES\s*\(/i);
+      const add = await waitFor(() => vis('img#img_add_release_icon') || vis('img[title="Add Release"]'), 8000);
+      if (add) click(add);
+      await until(() => screen() === 'release' && !titleValue(), 30000, 'Clique « Add Release » (le + de RELEASES), je remplis la nouvelle release.');
+      await waitIdle(); await sleep(600);
+    }
+    const ex = await explicitOf(job, run);
+    setText($id('title'), job.title);
+    selIf('release_scope', 'Digital'); await sleep(500); await waitIdle();
+    await setCombo('configGroup', set.configGroup || 'e-Product', 'Config Group'); await sleep(600);
+    await setCombo('configuration', set.configuration || 'eSingle Audio', 'Configuration'); await sleep(500);
+    selIf('upc_type', 'Auto');
+    if (job.date) setDate('original_release_date', job.date);
+    selIf('explicit', ex);
+    if (job.genre && !selIf('genre', job.genre)) notes.push(`Genre « ${job.genre} » introuvable dans la liste de la release`);
+    await comboIf('metadata_language', set.language || 'French', 'Metadata Language');
+    selIf('p_notice_compilation', 'Standard');
+    fixYear('p_notice_year', job, set); fixYear('c_notice_year', job, set);
+    await pickCompany('p_notice_company', co);
+    if ($id('p_notice_local_licensing')) setText($id('p_notice_local_licensing'), co.text);
+    await pickCompany('c_notice_company', co);
+    if ($id('c_notice_local_licensing')) setText($id('c_notice_local_licensing'), co.text);
+    await sleep(400);
+    const sb = await until(() => vis('img#img_saveReleaseButton'), 10000, 'Je ne vois pas le bouton Save de la release.');
+    click(sb === true ? vis('img#img_saveReleaseButton') : sb);
+    await sleep(800); await confirmYes();
+    await saveAndCheckAfter('la release');
+    log('release créée de zéro (artiste principal : celui du projet)');
+    await rememberProject(job);
+  }
+  // après un Save déjà cliqué : questions et refus de R2
+  async function saveAndCheckAfter(what) {
+    await waitIdle(); await sleep(500);
+    if (!await waitFor(() => !dialog(), 6000)) {
+      const d = dialog();
+      await until(() => !dialog(), 500, `R2 pose une question en enregistrant ${what}${d && d.text ? ' : « ' + d.text.slice(0, 140) + ' »' : ''}. Réponds dans R2, je continue ensuite.`);
+    }
+    await waitIdle();
+    const v = validationText();
+    if (v) {
+      log('validation R2 : ' + v);
+      const r = await pause(`R2 refuse d’enregistrer ${what} : ${v.slice(0, 200)} — corrige dans R2, clique Save, puis Continuer.`);
+      if (r === 'stop') throw new Stop();
+    }
+  }
+  async function newResource(kind) {
+    await openFolder(/^RESOURCES\s*\(/i);
+    const add = await waitFor(() => vis('img#img_add_resource_icon') || vis('img[title="Add Resource"]'), 8000);
+    if (add) click(add);
+    await until(() => vis('select#resource_type') && !titleValue(), 30000, 'Clique « Add Resource » (le + de RESOURCES), je remplis la nouvelle ressource.');
+    await waitIdle(); await sleep(500);
+    if (kind === 'Image') { selIf('resource_type', 'Image'); await sleep(900); await waitIdle(); await waitFor(() => vis('input#width') || vis('input#height'), 8000); }
+  }
+  async function scratchCover(job, set, run) {
+    const co = LINE_CO(set);
+    say('Première sortie : nouvelle cover…');
+    await newResource('Image');
+    setText($id('title'), job.title);
+    selIf('category', 'Cover Art'); await sleep(400);
+    selIf('rights_type', set.coverRights || 'Owned by UMG');
+    fixYear('pc_notice_year', job, set);
+    await pickCompany('pc_notice_company', co);
+    if ($id('pc_notice_extension')) setText($id('pc_notice_extension'), co.text);
+    await ACTIONS.resourceImage({ job, set }, '');   // format, couleur, taille + Save
+    log('cover créée de zéro');
+  }
+  async function scratchAudio(job, set, run) {
+    const co = LINE_CO(set);
+    say('Première sortie : nouvelle piste audio…');
+    await newResource('Audio');
+    const ex = await explicitOf(job, run);
+    setText($id('title'), job.title);
+    selIf('rights_type', set.audioRights || 'Non-UMG');
+    selIf('cleanExplicitIndicator', ex);
+    fixYear('pc_notice_year', job, set);
+    await pickCompany('pc_notice_company', co);
+    if ($id('pc_notice_extension')) setText($id('pc_notice_extension'), co.text);
+    await comboIf('metadata_language_rsc', set.language || 'French', 'Metadata Language');
+    await comboIf('audio_language_rsc', set.language || 'French', 'Audio Language');
+    selIf('tech_format', 'Stereo');
+    selIf('session_perf_type', 'Vocal');
+    selIf('session_live_studio', 'Studio');
+    // fin d'enregistrement : R2 refuse une date future → la veille
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    if ($id('rec_end_date_day')) setDate('rec_end_date', ymd(y));
+    await sleep(400);
+    log('piste vierge préparée (le reste : ISRC, durée, genre, auteurs → étape suivante)');
+  }
+
   // ---------- Reprise d'une release existante : on regarde ce qui est déjà fait dans R2 ----------
   // la piste de CETTE sortie : même titre, pas une piste de la release modèle (ses ISRC sont connus)
   function ownAudio(job, run) {
@@ -2144,14 +2289,25 @@
         say(`1/${TOTAL} · Recherche de la dernière sortie de ${job.artist}…`);
         await ensureProject(job);
         let model = await findLatestArtistRelease(job.artist, job.title, job.feats);
-        if (!model) {
+        if (!model && !SNIP && !newReleaseNode(job, 0)) {
+          // aucune sortie à copier : première sortie (nouveau projet / nouveau label) → on peut tout créer de zéro (enregistrement du 17/12)
+          const c0 = await choose(`Pas de sortie de « ${job.artist} » à copier dans ce projet. Première sortie ? Je peux tout créer de zéro (release, cover, piste), ou tu ouvres le bon projet / fais clic droit → Copy sur une release.`,
+            [['scratch', '✚ Créer de zéro (1re sortie)'], ['wait', 'J’ouvre le bon projet']]);
+          if (c0 === 'stop') throw new Stop();
+          if (c0 === 'scratch') run.scratch = true;
+        }
+        if (!model && !run.scratch) {
           const r = await pause(`Pas de sortie de « ${job.artist} » dans ce que je vois. Ouvre le projet du label de l’artiste (ou fais clic droit → Copy sur la release à copier) : je continue tout seul.`,
             () => screen() === 'copyRelease' || !!(model = scanArtistReleases(job.artist, job.title, job.feats)[0]));
           if (r === 'stop') throw new Stop();
           if (!model && screen() !== 'copyRelease') model = await findLatestArtistRelease(job.artist, job.title, job.feats);
         }
+        if (run.scratch) {
+          await scratchRelease(job, set, run);
+          await done(2);
+        }
         const dup = newReleaseNode(job, model ? model.id : 0) || copyOfModel(model);
-        if (dup && screen() !== 'copyRelease') {
+        if (dup && screen() !== 'copyRelease' && run.stage < 1) {
           const r = await choose(`Une release « ${dup.title} » de ${job.artist} existe déjà (essai précédent ?). Je reprends là où ça s’était arrêté (je vérifie ce qui est déjà fait), ou j’en crée une nouvelle ?`,
             [['resume', '↻ Reprendre celle-ci'], ['new', '＋ En créer une nouvelle']]);
           if (r === 'stop') throw new Stop();
@@ -2170,7 +2326,7 @@
             await waitScreen('copyRelease', 8000);
           }
         }
-        if (run.stage < 1) await until(() => screen() === 'copyRelease', 500, model
+        if (run.stage < 1 && !run.scratch) await until(() => screen() === 'copyRelease', 500, model
           ? `Je n’ai pas réussi à ouvrir la copie de « ${model.title} ». Fais clic droit dessus → Copy, je prends la suite.`
           : 'Fais clic droit → Copy sur la release à copier, je prends la suite.');
       }
@@ -2199,6 +2355,11 @@
       return `Terminé ✓ release snippet « ${job.title} » : ${snippetDurations(job).length} snippet(s) créés (ISRC, durée, onglet Clip) et rattachés. La cover est celle de la sortie copiée : vérifie-la.${extraS} Fais toi-même le Submit Release.`;
     }
 
+    // 3 bis. Première sortie : nouvelle piste vierge (Add Resource), champs qu'une copie aurait hérités
+    if (run.stage < 3 && run.scratch && !SNIP) {
+      await scratchAudio(job, set, run);
+      await done(3);
+    }
     // 3. Copie de l'ancienne piste (clic droit → Copy dans RESOURCES)
     if (run.stage < 3) {
       const already = run.resumed ? ownAudio(job, run) : null;
@@ -2243,6 +2404,12 @@
       await done(4);
     }
 
+    // 5-6 bis. Première sortie : cover créée de zéro (Add Resource → Image)
+    if (run.stage < 5 && run.scratch && !SNIP) {
+      const cov0 = ownCover(job);
+      if (cov0) { log(`cover « ${cov0.text} » déjà créée : je la garde`); await done(6); }
+      else { await scratchCover(job, set, run); await done(6); }
+    }
     // 5. Copie de la piste en image (Cover Art) — sauf si la cover existe déjà (essai précédent)
     if (run.stage < 5) {
       const cov0 = run.resumed ? ownCover(job) : null;
