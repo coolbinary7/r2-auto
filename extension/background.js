@@ -40,3 +40,17 @@ browser.runtime.onMessage.addListener((msg) => {
     .then(r => ({ ok: !!(r && r.ok) }))
     .catch(() => ({ ok: false }));
 });
+
+// ---------- Notifications (surveillance R2 : assets live → passer en A) ----------
+browser.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== 'notify') return;
+  const id = 'r2w-' + Date.now();
+  if (sender && sender.tab) notifTabs[id] = sender.tab.id;
+  return browser.notifications.create(id, { type: 'basic', iconUrl: browser.runtime.getURL('icons/48.png'), title: String(msg.title || 'Auto R2'), message: String(msg.message || '') }).then(() => ({ ok: true }));
+});
+const notifTabs = {};
+browser.notifications.onClicked.addListener(async (id) => {
+  const tabId = notifTabs[id];
+  if (!tabId) return;
+  try { const t = await browser.tabs.update(tabId, { active: true }); await browser.windows.update(t.windowId, { focused: true }); } catch (e) { /* onglet fermé */ }
+});

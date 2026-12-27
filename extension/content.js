@@ -1814,6 +1814,130 @@
     render();
   }
 
+
+  // ---------- Surveillance R2 : assets « live » (voyants verts + cover chargée) → Approve Release (Q → A) ----------
+  // Approve = pouce vert « Approve Release » dans la barre d'icônes de la release, puis « Oui ».
+  const WKEY = 'r2auto-watch';
+  const W_EVERY = 3 * 60 * 1000, W_MAX = 12 * 3600 * 1000;
+  let lastUserAct = 0;
+  ['mousedown', 'keydown'].forEach(ev => document.addEventListener(ev, (e) => { if (!e.composedPath().includes(host)) lastUserAct = Date.now(); }, true));
+  const releaseTitleNow = () => (($id('title') || {}).value || '').trim();
+  function coverLoaded() {
+    const im = $id('releaseCoverArt');
+    if (!im) return null;
+    const src = im.getAttribute('src') || '';
+    return !!src && !/default_TH|loading|no_?image|blank/i.test(src) && (im.naturalWidth || 1) > 0;
+  }
+  // voyant d'une ligne : rouge / vert, d'après l'image (src, title, alt) ou la classe
+  function lampOf(el) {
+    const t = [el.getAttribute('src'), el.getAttribute('title'), el.getAttribute('alt'), typeof el.className === 'string' ? el.className : '', el.getAttribute('style')].join(' ').toLowerCase();
+    if (/explicit|parental|\bpa\b|clean/.test(t)) return null; // le carré rouge « EX » = Parental Advisory, pas un voyant d'asset
+    if (/(not|non|un)[ _-]?(available|delivered|received|live|ingested)|missing|pending|(^|[^a-z])red([^a-z]|$)|rouge|error|fail|absent|no[ _-]?asset/.test(t)) return 'red';
+    if (/(available|delivered|received|\blive\b|ingested|(^|[^a-z])ok([^a-z]|$)|green|\bvert\b|success|complete)/.test(t)) return 'green';
+    return null;
+  }
+  function gridLamps(box) {
+    if (!box) return { rows: 0, red: 0, green: 0 };
+    const rows = [...box.querySelectorAll('tr')].filter(tr => visible(tr) && tr.querySelector('a[href], img'));
+    let red = 0, green = 0, seen = 0;
+    for (const tr of rows) {
+      const lamps = [...tr.querySelectorAll('img, span, div')].map(lampOf).filter(Boolean);
+      if (!lamps.length) continue;
+      seen++;
+      if (lamps.includes('red')) red++; else green++;
+    }
+    return { rows: seen, red, green };
+  }
+  async function readReleaseLamps() {
+    const out = { cover: coverLoaded(), tracks: null, unseq: null };
+    if (await showTracks()) out.tracks = gridLamps(tracksBox());
+    if (unseqCount() !== 0 && await showUnseq()) out.unseq = gridLamps(unseqBox());
+    await showTracks();
+    return out;
+  }
+  const lampsReady = (l) => l.cover === true && l.tracks && l.tracks.rows > 0 && l.tracks.red === 0 && (!l.unseq || l.unseq.red === 0);
+  const lampsText = (l) => `cover ${l.cover ? '✓' : '…'} · pistes ${l.tracks ? (l.tracks.rows ? (l.tracks.red ? l.tracks.red + ' rouge(s)' : '✓') : 'voyants non reconnus') : '?'}${l.unseq ? ' · unseq ' + (l.unseq.red ? l.unseq.red + ' rouge(s)' : '✓') : ''}`;
+  function approveIcon() {
+    return [...document.querySelectorAll('img, a, input[type=image]')].filter(visible)
+      .find(e => /approve\s*release/i.test([e.getAttribute('title'), e.getAttribute('alt'), e.getAttribute('label'), e.id, e.getAttribute('onclick')].join(' ')) && !/reject/i.test(e.getAttribute('title') || ''));
+  }
+  async function approveRelease(title) {
+    if (norm(releaseTitleNow()) !== norm(title)) throw new Error(`la release ouverte n’est pas « ${title} »`);
+    const ic = approveIcon();
+    if (!ic) throw new Error('bouton « Approve Release » (pouce vert) introuvable — release déjà en A, ou pas encore en Q ?');
+    click(ic.closest('a') || ic);
+    const yes = await waitFor(() => vis('a#yesButton'), 8000);
+    if (!yes) throw new Error('la confirmation « Oui » n’est pas apparue');
+    click(yes);
+    await sleep(1200); await waitIdle();
+    const v = validationText();
+    if (v) throw new Error('R2 refuse : ' + v.slice(0, 160));
+    return true;
+  }
+  async function getWatch() { return ((await browser.storage.local.get(WKEY))[WKEY]) || null; }
+  async function setWatch(w) { if (w) await browser.storage.local.set({ [WKEY]: w }); else await browser.storage.local.remove(WKEY); }
+  async function startWatch() {
+    if (screen() !== 'release' || !releaseTitleNow()) { ui.status = { kind: 'err', text: 'Ouvre d’abord la release à surveiller (en statut Q, après ton Submit).' }; return render(); }
+    const title = releaseTitleNow();
+    const r = await choose(`Surveiller « ${title} » : quand la cover est chargée et que les voyants des pistes sont verts…`,
+      [['notify', '🔔 Me prévenir (j’approuve moi-même)'], ['approve', '✅ Approuver tout seul (Q → A)']]);
+    if (r === 'stop' || !r) { ui.status = null; return render(); }
+    const rel = releaseList().filter(x => norm(x.title) === norm(title)).sort((a, b) => b.id - a.id)[0];
+    await setWatch({ title, upc: rel ? digits(rel.upc) : '', mode: r, started: Date.now(), last: 0, n: 0, state: 'démarrage' });
+    ui.status = { kind: 'run', text: `👀 Surveillance de « ${title} » lancée (${r === 'approve' ? 'approbation automatique' : 'notification'}). Laisse cet onglet R2 ouvert ; idéalement un onglet R2 réservé à ça.` };
+    render();
+    watchTick(true);
+  }
+  async function stopWatch(msg) { await setWatch(null); ui.watch = null; ui.status = { kind: 'ok', text: msg || 'Surveillance arrêtée.' }; render(); }
+  let ticking = false;
+  async function watchTick(force) {
+    const w = await getWatch();
+    ui.watch = w; if (!w) return;
+    if (ticking || ui.busy) return;
+    if (!force && Date.now() - (w.last || 0) < W_EVERY) return;
+    if (!force && Date.now() - lastUserAct < 90 * 1000) return; // tu travailles dans R2 : on attend
+    if (Date.now() - w.started > W_MAX) return stopWatch(`Surveillance de « ${w.title} » arrêtée après 12 h sans assets complets.`);
+    ticking = true;
+    try {
+      // rouvrir la release (recharge ses données)
+      const rel = releaseList().filter(x => norm(x.title) === norm(w.title) && (!w.upc || digits(x.upc) === w.upc)).sort((a, b) => b.id - a.id)[0];
+      if (!rel) { w.state = 'release introuvable dans l’arbre (ouvre son projet dans cet onglet)'; return; }
+      await openNode(rel.el); await waitIdle(); await sleep(800);
+      if (!await waitFor(() => screen() === 'release' && norm(releaseTitleNow()) === norm(w.title), 20000)) { w.state = 'release pas affichée'; return; }
+      await sleep(1000);
+      const l = await readReleaseLamps();
+      w.n++; w.state = lampsText(l);
+      log('surveillance : ' + w.state);
+      if (!lampsReady(l)) { ui.status = { kind: 'run', text: `👀 « ${w.title} » : ${w.state} (vérif. n°${w.n}, toutes les 3 min).` }; return; }
+      if (w.mode === 'approve') {
+        try {
+          await approveRelease(w.title);
+          await setWatch(null); ui.watch = null;
+          ui.status = { kind: 'ok', text: `✅ « ${w.title} » : assets live, release approuvée (Q → A).` };
+          browser.runtime.sendMessage({ type: 'notify', title: 'Auto R2', message: `« ${w.title} » approuvée (Q → A) : assets live.` }).catch(() => {});
+          return;
+        } catch (e) { w.mode = 'notify'; log('approbation : ' + e.message); ui.status = { kind: 'err', text: `Assets live, mais approbation impossible : ${e.message}. Clique toi-même le pouce vert.` }; }
+      }
+      w.ready = true;
+      if (!w.notified) { w.notified = true; browser.runtime.sendMessage({ type: 'notify', title: 'Auto R2 — prête pour A', message: `« ${w.title} » : cover et assets live. Clique « Approuver » dans R2.` }).catch(() => {}); }
+      if (!ui.status || ui.status.kind !== 'err') ui.status = { kind: 'ok', text: `🔔 « ${w.title} » : cover chargée, voyants verts. Tu peux l’approuver (Q → A).` };
+    } catch (e) { w.state = 'erreur : ' + e.message; log('surveillance : ' + e.message); }
+    finally { w.last = Date.now(); if (await getWatch()) await setWatch(w); ui.watch = w; ticking = false; render(); }
+  }
+  setInterval(() => { if (alive()) watchTick(false).catch(() => {}); }, 30 * 1000);
+  setTimeout(() => getWatch().then(w => { ui.watch = w; render(); }).catch(() => {}), 1500);
+  async function copyLampDiag() {
+    const rows = [];
+    const dump = (label, box) => { if (!box) return; [...box.querySelectorAll('tr')].filter(visible).slice(0, 12).forEach(tr => { const imgs = [...tr.querySelectorAll('img')].map(i => `${i.getAttribute('src')}|${i.getAttribute('title') || ''}|${i.getAttribute('alt') || ''}|${i.className}`); if (imgs.length) rows.push(label + ' : ' + txt(tr).slice(0, 40).replace(/\s+/g, ' ') + ' → ' + imgs.join(' ; ')); }); };
+    await showTracks(); dump('TRACKS', tracksBox());
+    if (await showUnseq()) dump('UNSEQ', unseqBox());
+    await showTracks();
+    const ic = approveIcon();
+    const out = `Auto R2 ${VERSION} — voyants R2\ncover : ${($id('releaseCoverArt') || {}).src || '?'}\napprove : ${ic ? (ic.getAttribute('title') || ic.id) : 'introuvable'}\nicônes barre : ${[...document.querySelectorAll('img[title]')].filter(visible).map(i => i.title).filter(t => /release|approve|reject|submit/i.test(t)).join(' | ')}\n${rows.join('\n')}`;
+    try { await navigator.clipboard.writeText(out); ui.status = { kind: 'ok', text: 'Diagnostic des voyants copié : colle-le à Claude.' }; } catch (e) { ui.status = { kind: 'err', text: 'Copie impossible.' }; }
+    render();
+  }
+
   // ---------- Reprise d'une release existante : on regarde ce qui est déjà fait dans R2 ----------
   // la piste de CETTE sortie : même titre, pas une piste de la release modèle (ses ISRC sont connus)
   function ownAudio(job, run) {
@@ -2593,6 +2717,10 @@
             ${paused && ui.choices ? ui.choices.map(([k, l]) => `<button data-a="choice:${k}">${esc(l)}</button>`).join('') : paused ? '<button data-a="continue">Continuer</button>' : ''}
             ${ui.busy ? '<button class="g" data-a="stop">Arrêter</button>' : ''}
             ${ui.bridge && !ui.busy ? '<button data-a="bridge">📋 Envoyer à Auto Release</button>' : ''}
+            ${!ui.busy && ui.watch && ui.watch.ready && norm(releaseTitleNow()) === norm(ui.watch.title) ? '<button data-a="approveNow">✅ Approuver maintenant (Q → A)</button>' : ''}
+            ${!ui.busy && ui.watch ? `<button class="g" data-a="watchStop">⏹ Arrêter la surveillance (${esc(ui.watch.title)})</button>` : ''}
+            ${!ui.busy && !ui.watch && s === 'release' ? '<button class="g" data-a="watch">👀 Surveiller les assets (→ A)</button>' : ''}
+            ${!ui.busy && s === 'release' ? '<button class="g" data-a="lampDiag">Diagnostic voyants</button>' : ''}
             <button class="g" data-a="diag">Copier le diagnostic</button>
           </div>`}
       </div>`;
@@ -2620,6 +2748,10 @@
     if (a === 'stop') { stopRequested = true; log('Arrêt demandé'); if (pauseResolve) { const r = pauseResolve; pauseResolve = null; r('stop'); } return; }
     if (a === 'diag') return copyDiag();
     if (a === 'bridge') return copyBridge();
+    if (a === 'watch') return startWatch();
+    if (a === 'watchStop') return stopWatch();
+    if (a === 'lampDiag') return copyLampDiag();
+    if (a === 'approveNow') { const w = ui.watch; if (!w) return; startBusy(); try { await approveRelease(w.title); await setWatch(null); ui.watch = null; ui.status = { kind: 'ok', text: `✅ « ${w.title} » approuvée (Q → A).` }; } catch (e) { ui.status = { kind: 'err', text: 'Approbation : ' + e.message }; } finally { endBusy(); } return; }
     if (ui.busy) return;
     const [name, arg] = a.split(':');
     if (name === 'run' || name === 'resume') {
