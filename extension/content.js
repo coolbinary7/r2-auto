@@ -1875,12 +1875,13 @@
     const ic = approveIcon();
     if (!ic) throw new Error('bouton « Approve Release » (pouce vert) introuvable — release déjà en A, ou pas encore en Q ?');
     click(ic.closest('a') || ic);
-    const yes = await waitFor(() => vis('a#yesButton'), 8000);
-    if (!yes) throw new Error('la confirmation « Oui » n’est pas apparue');
-    click(yes);
-    await sleep(1200); await waitIdle();
+    // R2 peut demander « Oui » ou approuver directement : on accepte les deux
+    const r = await waitFor(() => vis('a#yesButton') || (!approveIcon() && 'gone'), 10000);
+    if (r && r !== 'gone') { click(r); await sleep(1200); }
+    await waitIdle(); await sleep(800);
     const v = validationText();
     if (v) throw new Error('R2 refuse : ' + v.slice(0, 160));
+    if (approveIcon() && !(await waitFor(() => !approveIcon(), 8000))) throw new Error('le pouce vert est toujours là : vérifie le statut (Q ou A) dans R2');
     return true;
   }
   async function getWatch() { return ((await browser.storage.local.get(WKEY))[WKEY]) || null; }
