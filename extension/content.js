@@ -1629,7 +1629,8 @@
       await done(5);
     }
     const code = ($id('isrc_resource_id') && $id('isrc_resource_id').value) || run.videoIsrc || '';
-    return (`Terminé ✓ ${vIsrc ? 'ISRC fourni' : 'ISRC généré'} · vidéo « ${run.title} - ${vVersion} »${code ? ' : ' + code : ''}. Associée à la piste ${isrc} (Assoc + Linked ISRCs).${notes.length ? ' À vérifier : ' + notes.join(' ; ') + '.' : ''}`);
+    const brV = await makeBridge(job, 'video', { key: code, isrcs: [isrc] });
+    return (`Terminé ✓ ${vIsrc ? 'ISRC fourni' : 'ISRC généré'} · vidéo « ${run.title} - ${vVersion} »${code ? ' : ' + code : ''}. Associée à la piste ${isrc} (Assoc + Linked ISRCs).${notes.length ? ' À vérifier : ' + notes.join(' ; ') + '.' : ''}${brV}`);
   }
 
   // ---------- Première sortie : tout créer de zéro (enregistrement du 17/12/2026, projet LAFEF DISTRIBUTION) ----------
@@ -1775,6 +1776,37 @@
     if ($id('rec_end_date_day')) setDate('rec_end_date', ymd(y));
     await sleep(400);
     log('piste vierge préparée (le reste : ISRC, durée, genre, auteurs → étape suivante)');
+  }
+
+  // ---------- Pont vers Auto Release (Chrome) : une ligne à coller, avec l'UPC et les ISRC créés ----------
+  // Format : AUTO-R2 [tab] type [tab] artiste(s) [tab] titre [tab] UPC (ou ISRC vidéo) [tab] JJ/MM/AAAA [tab] ISRC1,ISRC2…
+  const frDate = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+  const digits = (v) => String(v || '').replace(/\D/g, '');
+  async function makeBridge(job, kind, { upc = '', isrcs = [], key = '' } = {}) {
+    if (!upc && kind !== 'video') {
+      // l'UPC généré s'affiche dans l'arbre : « Titre | UPC | Artiste | … »
+      const rel = newReleaseNode(job, 0);
+      if (rel && digits(rel.upc).length >= 12) upc = digits(rel.upc);
+    }
+    const artists = job.artist + ((job.feats || []).length ? ' feat. ' + job.feats.join(' & ') : '');
+    const id = kind === 'video' ? key : upc;
+    const line = ['AUTO-R2', kind, artists, job.title, id || '', frDate(job.date), isrcs.filter(Boolean).join(',')].join('\t');
+    ui.bridge = { line, missing: !id };
+    log('pont Auto Release : ' + line);
+    try { await navigator.clipboard.writeText(line); ui.bridge.copied = true; } catch (e) { ui.bridge.copied = false; }
+    return ui.bridge.copied ? ` 📋 Ligne pour Auto Release copiée${id ? '' : ' (UPC pas encore visible : clique « Copier pour Auto Release » quand il apparaît dans l’arbre)'} : colle-la dans Auto Release.` : ' Clique « Copier pour Auto Release » pour passer la sortie à Auto Release.';
+  }
+  async function copyBridge() {
+    if (!ui.bridge) return;
+    // l'UPC a pu apparaître depuis : on relit l'arbre
+    const parts = ui.bridge.line.split('\t');
+    if (!parts[4] && parts[1] !== 'video') {
+      const rel = releaseList().filter(r => norm(r.title) === norm(parts[3])).sort((a, b) => b.id - a.id)[0];
+      if (rel && digits(rel.upc).length >= 12) { parts[4] = digits(rel.upc); ui.bridge.line = parts.join('\t'); ui.bridge.missing = false; }
+    }
+    try { await navigator.clipboard.writeText(ui.bridge.line); ui.status = { kind: 'ok', text: `Copié ✓ colle-le dans Auto Release (carte « Depuis Auto R2 »).${ui.bridge.missing ? ' L’UPC n’est pas encore visible dans l’arbre : recopie quand il apparaît.' : ''}` }; }
+    catch (e) { ui.status = { kind: 'err', text: 'Copie impossible : ' + ui.bridge.line }; }
+    render();
   }
 
   // ---------- Reprise d'une release existante : on regarde ce qui est déjà fait dans R2 ----------
@@ -2052,7 +2084,8 @@
     await rememberProject(job);
     const res = tracks.map((t, k) => `${k + 1}. ${t.title}${run.tracks[k] && run.tracks[k].isrc ? ' (' + run.tracks[k].isrc + (run.tracks[k].existing ? ', existante' : '') + ')' : ''}`).join(' · ');
     const extra = notes.length ? ' À vérifier : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
-    return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${sats.length ? ' Singles satellites : ' + sats.join(', ') + '.' : ''}${extra} Vérifie, puis fais toi-même les Submit Release.`;
+    const brA = await makeBridge(job, 'album', { isrcs: tracks.map((t, k) => (run.tracks[k] && (run.tracks[k].isrc || run.tracks[k].resCode)) || t.isrc || '') });
+    return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${sats.length ? ' Singles satellites : ' + sats.join(', ') + '.' : ''}${extra} Vérifie, puis fais toi-même les Submit Release.${brA}`;
   }
 
   // ---------- Singles satellites depuis un album / EP existant ----------
@@ -2352,7 +2385,8 @@
       await runSnippetStages(job, run, done, TOTAL);
       await rememberProject(job);
       const extraS = notes.length ? ' R2 a signalé : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
-      return `Terminé ✓ release snippet « ${job.title} » : ${snippetDurations(job).length} snippet(s) créés (ISRC, durée, onglet Clip) et rattachés. La cover est celle de la sortie copiée : vérifie-la.${extraS} Fais toi-même le Submit Release.`;
+      const brS = await makeBridge(job, 'snippet');
+      return `Terminé ✓ release snippet « ${job.title} » : ${snippetDurations(job).length} snippet(s) créés (ISRC, durée, onglet Clip) et rattachés. La cover est celle de la sortie copiée : vérifie-la.${extraS} Fais toi-même le Submit Release.${brS}`;
     }
 
     // 3 bis. Première sortie : nouvelle piste vierge (Add Resource), champs qu'une copie aurait hérités
@@ -2462,7 +2496,9 @@
     await rememberProject(job);
     const art = run.modelArtists ? ` La sortie copiée avait d’autres artistes (${run.modelArtists}) : je n’ai gardé que ceux de la fiche, vérifie-les.` : '';
     const extra = notes.length ? ' R2 a signalé : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
-    return `Terminé ✓ « ${job.title} » est prête : release, piste (ISRC, durée, auteurs, mix/master) et cover rattachées et enregistrées.${art}${extra} Vérifie, puis fais toi-même le Submit Release.`;
+    const au = ownAudio(job, run);
+    const br = await makeBridge(job, 'single', { isrcs: [(au && au.code) || job.isrc || ''] });
+    return `Terminé ✓ « ${job.title} » est prête : release, piste (ISRC, durée, auteurs, mix/master) et cover rattachées et enregistrées.${art}${extra} Vérifie, puis fais toi-même le Submit Release.${br}`;
   }
 
   // ---------- Bandeau ----------
@@ -2551,6 +2587,7 @@
             ${btns.map(([a, l]) => `<button data-a="${a}">${esc(l)}</button>`).join('')}
             ${paused && ui.choices ? ui.choices.map(([k, l]) => `<button data-a="choice:${k}">${esc(l)}</button>`).join('') : paused ? '<button data-a="continue">Continuer</button>' : ''}
             ${ui.busy ? '<button class="g" data-a="stop">Arrêter</button>' : ''}
+            ${ui.bridge && !ui.busy ? '<button data-a="bridge">📋 Copier pour Auto Release</button>' : ''}
             <button class="g" data-a="diag">Copier le diagnostic</button>
           </div>`}
       </div>`;
@@ -2577,9 +2614,11 @@
     if (a === 'continue') { if (pauseResolve) { const r = pauseResolve; pauseResolve = null; log('Continuer (manuel)'); r('manual'); } return; }
     if (a === 'stop') { stopRequested = true; log('Arrêt demandé'); if (pauseResolve) { const r = pauseResolve; pauseResolve = null; r('stop'); } return; }
     if (a === 'diag') return copyDiag();
+    if (a === 'bridge') return copyBridge();
     if (ui.busy) return;
     const [name, arg] = a.split(':');
     if (name === 'run' || name === 'resume') {
+      ui.bridge = null;
       startBusy();
       try {
         ui.status = { kind: 'ok', text: await runAll(name === 'resume') };
