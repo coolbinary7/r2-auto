@@ -1841,18 +1841,27 @@
     const rows = [...box.querySelectorAll('tr')].filter(tr => visible(tr) && tr.querySelector('a[href], img'));
     let red = 0, green = 0, seen = 0;
     for (const tr of rows) {
-      const lamps = [...tr.querySelectorAll('img, span, div')].map(lampOf).filter(Boolean);
+      const lamps = [...tr.querySelectorAll('img, span, div, a')].map(lampOf).filter(Boolean);
       if (!lamps.length) continue;
       seen++;
       if (lamps.includes('red')) red++; else green++;
     }
     return { rows: seen, red, green };
   }
+  // En statut Q, R2 cache les boutons d'édition : on repère les grilles sans eux, et sans jamais se mettre en pause
+  const tracksTabA = () => $id('tabBar_releases_tracks_tab_div_a') || [...document.querySelectorAll('a[id^="tabBar_releases_"][id$="_tab_div_a"]')].find(a => /^(tracks?|seq)/i.test(txt(a)) && a !== unseqTab());
+  const releaseGrid = () => [...document.querySelectorAll('div.objbox')].filter(b => visible(b) && !b.querySelector('td.standartTreeRow') && !b.closest('#r2auto-host') && b.querySelector('tr td'))
+    .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null; // la grille du bas = celle de l'onglet affiché
+  async function gridOfTab(tabA) {
+    if (!tabA) return null;
+    click(tabA); await sleep(900); await waitIdle(); await sleep(400);
+    return releaseGrid();
+  }
   async function readReleaseLamps() {
     const out = { cover: coverLoaded(), tracks: null, unseq: null };
-    if (await showTracks()) out.tracks = gridLamps(tracksBox());
-    if (unseqCount() !== 0 && await showUnseq()) out.unseq = gridLamps(unseqBox());
-    await showTracks();
+    out.tracks = gridLamps(await gridOfTab(tracksTabA()));
+    if (unseqCount() !== 0 && unseqTab()) out.unseq = gridLamps(await gridOfTab(unseqTab()));
+    await gridOfTab(tracksTabA());
     return out;
   }
   const lampsReady = (l) => l.cover === true && l.tracks && l.tracks.rows > 0 && l.tracks.red === 0 && (!l.unseq || l.unseq.red === 0);
@@ -1929,9 +1938,9 @@
   async function copyLampDiag() {
     const rows = [];
     const dump = (label, box) => { if (!box) return; [...box.querySelectorAll('tr')].filter(visible).slice(0, 12).forEach(tr => { const imgs = [...tr.querySelectorAll('img')].map(i => `${i.getAttribute('src')}|${i.getAttribute('title') || ''}|${i.getAttribute('alt') || ''}|${i.className}`); if (imgs.length) rows.push(label + ' : ' + txt(tr).slice(0, 40).replace(/\s+/g, ' ') + ' → ' + imgs.join(' ; ')); }); };
-    await showTracks(); dump('TRACKS', tracksBox());
-    if (await showUnseq()) dump('UNSEQ', unseqBox());
-    await showTracks();
+    dump('TRACKS', await gridOfTab(tracksTabA()));
+    if (unseqTab()) dump('UNSEQ', await gridOfTab(unseqTab()));
+    await gridOfTab(tracksTabA());
     const ic = approveIcon();
     const out = `Auto R2 ${VERSION} — voyants R2\ncover : ${($id('releaseCoverArt') || {}).src || '?'}\napprove : ${ic ? (ic.getAttribute('title') || ic.id) : 'introuvable'}\nicônes barre : ${[...document.querySelectorAll('img[title]')].filter(visible).map(i => i.title).filter(t => /release|approve|reject|submit/i.test(t)).join(' | ')}\n${rows.join('\n')}`;
     try { await navigator.clipboard.writeText(out); ui.status = { kind: 'ok', text: 'Diagnostic des voyants copié : colle-le à Claude.' }; } catch (e) { ui.status = { kind: 'err', text: 'Copie impossible.' }; }
