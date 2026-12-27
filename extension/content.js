@@ -1794,6 +1794,9 @@
     ui.bridge = { line, missing: !id };
     log('pont Auto Release : ' + line);
     try { await navigator.clipboard.writeText(line); ui.bridge.copied = true; } catch (e) { ui.bridge.copied = false; }
+    // Auto Release installé dans Firefox : envoi direct, rien à coller
+    if (id) { try { const r = await browser.runtime.sendMessage({ type: 'toAutoRelease', line }); ui.bridge.sent = !!(r && r.ok); } catch (e) { ui.bridge.sent = false; } }
+    if (ui.bridge.sent) return ' ➜ Envoyée à Auto Release (Firefox) : RWS et Linkfire sont pré-remplis dans sa barre latérale. (Aussi copiée, pour AIT dans Chrome.)';
     return ui.bridge.copied ? ` 📋 Ligne pour Auto Release copiée${id ? '' : ' (UPC pas encore visible : clique « Copier pour Auto Release » quand il apparaît dans l’arbre)'} : colle-la dans Auto Release.` : ' Clique « Copier pour Auto Release » pour passer la sortie à Auto Release.';
   }
   async function copyBridge() {
@@ -1804,7 +1807,9 @@
       const rel = releaseList().filter(r => norm(r.title) === norm(parts[3])).sort((a, b) => b.id - a.id)[0];
       if (rel && digits(rel.upc).length >= 12) { parts[4] = digits(rel.upc); ui.bridge.line = parts.join('\t'); ui.bridge.missing = false; }
     }
-    try { await navigator.clipboard.writeText(ui.bridge.line); ui.status = { kind: 'ok', text: `Copié ✓ colle-le dans Auto Release (carte « Depuis Auto R2 »).${ui.bridge.missing ? ' L’UPC n’est pas encore visible dans l’arbre : recopie quand il apparaît.' : ''}` }; }
+    let sent = false;
+    if (!ui.bridge.missing) { try { const r = await browser.runtime.sendMessage({ type: 'toAutoRelease', line: ui.bridge.line }); sent = !!(r && r.ok); } catch (e) { /* rien */ } }
+    try { await navigator.clipboard.writeText(ui.bridge.line); ui.status = { kind: 'ok', text: `${sent ? 'Envoyée à Auto Release (Firefox) ✓ et copiée' : 'Copié ✓ colle-le dans Auto Release (carte « Depuis Auto R2 »)'}.${ui.bridge.missing ? ' L’UPC n’est pas encore visible dans l’arbre : recopie quand il apparaît.' : ''}` }; }
     catch (e) { ui.status = { kind: 'err', text: 'Copie impossible : ' + ui.bridge.line }; }
     render();
   }
@@ -2587,7 +2592,7 @@
             ${btns.map(([a, l]) => `<button data-a="${a}">${esc(l)}</button>`).join('')}
             ${paused && ui.choices ? ui.choices.map(([k, l]) => `<button data-a="choice:${k}">${esc(l)}</button>`).join('') : paused ? '<button data-a="continue">Continuer</button>' : ''}
             ${ui.busy ? '<button class="g" data-a="stop">Arrêter</button>' : ''}
-            ${ui.bridge && !ui.busy ? '<button data-a="bridge">📋 Copier pour Auto Release</button>' : ''}
+            ${ui.bridge && !ui.busy ? '<button data-a="bridge">📋 Envoyer à Auto Release</button>' : ''}
             <button class="g" data-a="diag">Copier le diagnostic</button>
           </div>`}
       </div>`;

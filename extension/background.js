@@ -31,3 +31,12 @@ browser.browserAction.onClicked.addListener(() => { browser.sidebarAction.toggle
     clearTimeout(t); t = setTimeout(backup, 8000);
   });
 })();
+
+// ---------- Pont direct vers Auto Release (version Firefox) ----------
+// La page R2 demande d'envoyer la ligne de fin de sortie à Auto Release ; s'il n'est pas installé dans Firefox, on répond « non ».
+browser.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== 'toAutoRelease' || !/^AUTO-R2\t/.test(String(msg.line || ''))) return;
+  return browser.runtime.sendMessage('auto-release@bigced.reviews', { type: 'r2bridge', line: msg.line })
+    .then(r => ({ ok: !!(r && r.ok) }))
+    .catch(() => ({ ok: false }));
+});
