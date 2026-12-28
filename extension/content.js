@@ -522,7 +522,7 @@
       const parts = txt(el).split('|').map(x => x.trim());
       if (parts.length < 3) continue;
       const artists = parts[2];
-      const names = artists.split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?|\sx\s)\s*/i).map(norm).filter(Boolean);
+      const names = artists.split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?|\sx\s)\s*/i).map(n => norm(n.replace(/\*+/g, ''))).filter(Boolean);
       out.push({ el, td: el.closest('td') || el, title: parts[0], upc: parts[1], artists, names, cfg: parts.slice(3).join(' | '), snippet: /snippet/i.test(parts.slice(3).join(' ')), id: +((el.id.match(/digital_(\d+)/) || [])[1] || 0) });
     }
     return out;
@@ -2228,13 +2228,57 @@
   }
 
   // ---------- Singles satellites depuis un album / EP existant ----------
+  // Release verrouillée (statut Q / A / F) : pas de champs modifiables, on lit l'arbre et la grille des pistes
+  const ISRC_RX = /\b[A-Z]{2}[A-Z0-9]{3}\d{7}\b/;
+  const cleanName = (n) => (n || '').replace(/\*+/g, '').trim();
+  function roSourceRelease() {
+    const albums = releaseList().filter(r => /album|\bep\b/i.test(r.cfg || '') && !/\[copy\]/i.test(r.title));
+    const sel = albums.find(r => r.td && (r.td.classList.contains('selectedTreeRow') || r.td.querySelector('.selectedTreeRow') || (r.el.closest('.selectedTreeRow'))));
+    if (sel) return sel;
+    const page = norm(document.body.innerText.slice(0, 4000));
+    const named = albums.filter(r => page.includes(norm(r.title)));
+    if (named.length === 1) return named[0];
+    return albums.length === 1 ? albums[0] : null;
+  }
+  const roReady = () => screen() !== 'release' && !!tracksTabA() && !!roSourceRelease();
+  function roTrackRows(box) {
+    if (!box) return [];
+    const grid = box.parentElement;
+    const hdr = grid && [...grid.querySelectorAll('.xhdr tr, table.hdr tr')].map(tr => [...tr.querySelectorAll('td')].map(txt)).sort((a, b) => b.length - a.length)[0] || [];
+    const artCol = hdr.findIndex(h => /^artists?$/i.test(h));
+    const out = [];
+    for (const tr of box.querySelectorAll('tr')) {
+      if (!visible(tr)) continue;
+      const cells = [...tr.querySelectorAll('td')].map(txt);
+      const iIsrc = cells.findIndex(c => ISRC_RX.test(c));
+      if (iIsrc < 0) continue;
+      const isrc = cells[iIsrc].match(ISRC_RX)[0];
+      const links = [...tr.querySelectorAll('a[href]')].map(a => a.getAttribute('href') || '');
+      const hist = links.map(h => h.match(/loadTrackHistory\('\d+',\s*'((?:[^'\\]|\\.)*)'/)).find(Boolean);
+      let title = hist ? hist[1].replace(/\\'/g, "'") : '';
+      if (!title) title = cells.slice(0, iIsrc).filter(c => c && !/^\[?blank\]?$/i.test(c) && !/^[\d:.\s]+$/.test(c)).map(c => c.replace(/^\d{1,3}\s+/, ''))[0] || '';
+      let artCell = artCol >= 0 && artCol < cells.length ? cells[artCol] : '';
+      if (!artCell || ISRC_RX.test(artCell)) artCell = cells.slice(0, iIsrc).reverse().find(c => c && !/^\[?blank\]?$/i.test(c) && !/^[\d:.\s]+$/.test(c) && c !== title) || '';
+      const artists = artCell.split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?|\sx\s)\s*/i).map(cleanName).filter(Boolean);
+      out.push({ title: title.trim(), isrc, artists });
+    }
+    return out;
+  }
+  async function roReadSource() {
+    const source = roSourceRelease();
+    const box = await gridOfTab(tracksTabA());
+    const rows = (await waitFor(() => { const r = roTrackRows(releaseGrid() || box); return r.length ? r : null; }, 10000, 400)) || [];
+    const artists = (source.artists || '').split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?|\sx\s)\s*/i).map(cleanName).filter(Boolean);
+    return { source, title: source.title, rows, artists };
+  }
   async function runExistingSatelliteSingles(job, data, resume) {
     const ready = () => screen() === 'release' && !!titleValue() && !/\[copy\]/i.test(titleValue());
-    if (!ready()) {
-      const r = await pause('Dans R2, ouvre l’album ou l’EP existant (double-clic dans RELEASES). Je lis ses pistes dès qu’il s’affiche.', () => ready());
+    if (!ready() && !roReady()) {
+      const r = await pause('Dans R2, ouvre l’album ou l’EP existant (double-clic dans RELEASES). Je lis ses pistes dès qu’il s’affiche.', () => ready() || roReady());
       if (r === 'stop') throw new Stop();
     }
     await waitIdle(); await sleep(500);
+    if (!ready() && roReady()) return runLockedSatelliteSingles(job, data, resume);
     const title = titleValue();
     await showTracks();
     const rows = await waitTracks(12000);
@@ -2263,6 +2307,31 @@
     run.finished = true; await saveRun(run);
     if (result.length) return 'Terminé : ' + result.length + ' single(s) satellite(s) créé(s) depuis « ' + title + ' » : ' + result.join(', ') + '. L’album existant n’a pas été recréé. Vérifie, puis fais toi-même les Submit Release.';
     return run.satellitesSkipped ? 'Création annulée pour « ' + title + ' ». Aucun satellite n’a été créé.' : 'Aucune piste avec featuring détecté dans « ' + title + ' ».';
+  }
+
+  // Album déjà validé (Q / A) : artistes lus dans la colonne Artist des pistes, l'album n'est jamais modifié
+  async function runLockedSatelliteSingles(job, data, resume) {
+    say('Album verrouillé (déjà validé) : je lis ses pistes en lecture seule…');
+    const { source, title, rows, artists } = await roReadSource();
+    if (!rows.length) throw new Error('Je ne lis pas les pistes de « ' + title + ' ». Clique sur l’onglet Tracks puis « Copier le diagnostic ».');
+    if (!artists.length) throw new Error('Artiste principal non lu dans l’arbre RELEASES pour « ' + title + ' ».');
+    const providedFeats = [...(job.satelliteFeats || []), ...(job.tracks || []).map(t => ({ title: t.title, feats: t.feats || [] }))];
+    const tracks = rows.map(x => {
+      const provided = providedFeats.find(p => norm(p.title) === norm(x.title));
+      return { title: x.title, version: '', artist: '', feats: provided ? provided.feats : [], writers: [], producers: [], mix: [], isrc: x.isrc || '', duration: '', genre: '' };
+    });
+    const sig = tracks.map(t => norm(t.title) + '|' + norm(t.isrc)).join('#');
+    const prev = data.state.run;
+    const fresh = () => ({ album: true, satellitesOnly: true, locked: true, title, sig, sourceReleaseId: source.id, mainArtists: artists, stage: tracks.length + 5, sats: {},
+      tracks: rows.map(x => ({ resCode: x.isrc, primary: x.artists.length ? x.artists : artists.slice() })) });
+    const run = (resume && prev && prev.satellitesOnly && prev.sourceReleaseId === source.id && prev.sig === sig) ? prev : fresh();
+    if (!resume) await browser.storage.local.set({ [STATE]: { steps: {}, run } });
+    log('pistes lues : ' + rows.map(x => x.title + ' — ' + (x.artists.join(', ') || '?')).join(' · '));
+    const runData = { ...data, set: { ...data.set, configuration: data.set.configuration || 'eSingle Audio' } };
+    const result = await runSatelliteSingles({ ...job, mode: 'album', title, artist: artists[0], mainArtists: artists, tracks }, runData, run, tracks);
+    run.finished = true; await saveRun(run);
+    if (result.length) return 'Terminé : ' + result.length + ' single(s) satellite(s) créé(s) depuis « ' + title + ' » : ' + result.join(', ') + '. L’album existant n’a pas été touché. Vérifie, puis fais toi-même les Submit Release.';
+    return run.satellitesSkipped ? 'Création annulée pour « ' + title + ' ». Aucun satellite n’a été créé.' : 'Aucune piste avec featuring dans « ' + title + ' » (colonne Artist : ' + rows.map(x => x.artists.join(', ')).join(' / ') + ').';
   }
 
   // ---------- Singles satellites : une release single par piste en featuring ----------
