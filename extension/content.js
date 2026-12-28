@@ -308,7 +308,7 @@
     if (NEVER.test(d.onclick) || /submit/i.test(d.text)) return;
     const answer = (btn, why) => { log(`fenêtre R2 « ${d.text.slice(0, 120)} » → ${why}`); dialogSeen = null; click(btn); };
     if (d.yes) {
-      if (YES_SAVE.test(d.onclick)) return answer(d.yes, 'Yes (enregistrer et continuer)');
+      if (YES_SAVE.test(d.onclick) || SAVE_PROMPT.test(d.text)) return answer(d.yes, 'Yes (enregistrer et continuer)');
       if (/embargo/i.test(d.text)) return answer(d.yes, 'Yes (embargo)');
       if (Date.now() < expectDeleteUntil && (YES_DELETE.test(d.onclick) || YES_DELETE_TXT.test(d.text))) { expectDeleteUntil = 0; return answer(d.yes, 'Yes (retrait demandé)'); }
       if (Date.now() - dialogSeen.t > 2500 && !ui.ask) {
@@ -580,10 +580,20 @@
   }
 
   // Double-clic dans l'arbre (ouvre la release / la ressource)
+  // « You have made changes to this Release. Would you like to save your changes? » → Yes (on garde ce qui a été fait)
+  const SAVE_PROMPT = /made changes|save (your|the) changes|enregistrer (vos|les) modifications/i;
+  async function acceptSavePrompt(wait = 2500) {
+    const d = await waitFor(() => { const x = dialog(); return x && x.yes && SAVE_PROMPT.test(x.text || '') && !NEVER.test(x.onclick) ? x : null; }, wait, 200);
+    if (!d) return false;
+    log('R2 demande d’enregistrer les modifications : Yes');
+    click(d.yes); await sleep(800); await waitIdle(); await sleep(400);
+    return true;
+  }
   async function openNode(el) {
     try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* rien */ }
     click(el); await sleep(150); click(el);
     mouse(el, 'dblclick', { detail: 2 });
+    await acceptSavePrompt();
   }
 
   const waitScreen = (name, timeout = 30000) => waitFor(() => screen() === name, timeout, 300);
@@ -1854,7 +1864,7 @@
     .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null; // la grille du bas = celle de l'onglet affiché
   async function gridOfTab(tabA) {
     if (!tabA) return null;
-    click(tabA); await sleep(900); await waitIdle(); await sleep(400);
+    click(tabA); await sleep(900); await acceptSavePrompt(600); await waitIdle(); await sleep(400);
     return releaseGrid();
   }
   async function readReleaseLamps() {
@@ -1935,6 +1945,7 @@
     finally { w.last = Date.now(); if (await getWatch()) await setWatch(w); ui.watch = w; ticking = false; render(); }
   }
   setInterval(() => { if (alive()) watchTick(false).catch(() => {}); }, 30 * 1000);
+  setInterval(() => { if (alive() && (ui.watch || ui.busy)) acceptSavePrompt(0).catch(() => {}); }, 5000);
   setTimeout(() => getWatch().then(w => { ui.watch = w; render(); }).catch(() => {}), 1500);
   async function copyLampDiag() {
     const rows = [];
