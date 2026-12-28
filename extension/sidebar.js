@@ -50,6 +50,8 @@ function readJob() {
 }
 
 let currentConfirm = [], currentExtra = {};
+let templateModeExplicit = false;
+const TEMPLATE_MODES = new Set(['single', 'snippet', 'video', 'album']);
 
 function showJob(j) {
   $('#f_title').value = j.title || '';
@@ -62,6 +64,7 @@ function showJob(j) {
   $('#f_duration').value = j.duration || '';
   $('#f_genre').value = j.genre || '';
   $('#f_mode').value = ['snippet', 'video', 'album', 'satellites'].includes(j.mode) ? j.mode : 'single';
+  if (TEMPLATE_MODES.has(j.mode)) $('#tplType').value = j.mode;
   $('#f_satelliteFeats').value = (j.satelliteFeats || []).map(x => x.title + ' | ' + (x.feats || []).join(', ')).join('\n');
   $('#f_satelliteAfterAlbum').checked = j.createSatellites !== false;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
@@ -113,7 +116,7 @@ function showMode() {
 }
 function versionOfCat(cat) { const c = (R2Parse.VIDEO_CATS || []).find(x => x[0] === cat); return c ? c[1] : (cat || 'Official Music Video'); }
 $('#f_videoCategory').addEventListener('change', () => { $('#f_videoVersion').value = versionOfCat($('#f_videoCategory').value); save(); });
-$('#f_mode').addEventListener('change', () => { showMode(); save(); showJob(readJob()); });
+$('#f_mode').addEventListener('change', () => { const mode = $('#f_mode').value; if (TEMPLATE_MODES.has(mode)) { $('#tplType').value = mode; templateModeExplicit = true; refreshModel(); } showMode(); syncIsrcBox(); save(); showJob(readJob()); });
 
 async function save() {
   await browser.storage.local.set({ [JOB]: readJob() });
@@ -134,7 +137,7 @@ function carnetGaps(job) {
   return miss.length ? ` — Pas de Party ID dans le carnet pour : ${miss.join(', ')} (Identify te demandera de choisir ; l’extension les retiendra).` : (names.filter(Boolean).length ? ' — Tout le monde est dans le carnet : main levée.' : '');
 }
 $('#parse').addEventListener('click', async () => {
-  const albumP = R2Parse.parseAlbum($('#mail').value);
+  const albumP = templateModeExplicit && $('#tplType').value !== 'album' ? null : R2Parse.parseAlbum($('#mail').value);
   if (albumP) {
     const keep0 = readJob();
     currentTracks = albumP.tracks;
@@ -148,12 +151,14 @@ $('#parse').addEventListener('click', async () => {
   }
   const p = R2Parse.parseMail($('#mail').value);
   const keep = readJob();
+  const selectedMode = templateModeExplicit ? $('#tplType').value : '';
+  const parsedMode = p.mode === 'album' ? 'album' : (p.mode === 'video' || p.audioIsrc) ? 'video' : p.mode === 'snippet' ? 'snippet' : p.mode ? 'single' : (keep.mode === 'video' ? 'single' : keep.mode);
   const job = {
     title: p.title, artist: p.artist, feats: p.feats, date: p.date,
     writers: p.writers, producers: p.producers || [], mix: p.mix,
     duration: keep.duration, // la durée vient du WAV, pas du mail
     genre: p.genre || carnetGenre(p.artist),
-    mode: p.mode === 'album' ? 'album' : (p.mode === 'video' || p.audioIsrc) ? 'video' : p.mode === 'snippet' ? 'snippet' : (p.mode ? 'single' : (keep.mode === 'video' ? 'single' : keep.mode)), snippets: (p.snippets && p.snippets.length) ? p.snippets : keep.snippets,
+    mode: selectedMode || parsedMode, snippets: (p.snippets && p.snippets.length) ? p.snippets : keep.snippets,
     srcIsrc: p.audioIsrc ? p.audioIsrc : (p.mode === 'snippet' && p.isrc) ? p.isrc : keep.srcIsrc,
     director: p.videoDirector || '', videoProducer: p.videoProducer || '', videoIsrc: p.videoIsrc || '',
     videoCategory: p.videoCategory || keep.videoCategory || 'Official Music Video', videoVersion: versionOfCat(p.videoCategory || keep.videoCategory || 'Official Music Video'),
@@ -337,7 +342,12 @@ function refreshModel() {
   $('#tplPre').textContent = m.ok ? m.text : '';
   $('#copyModel').disabled = !m.ok;
 }
-$('#tplType').addEventListener('change', refreshModel);
+$('#tplType').addEventListener('change', () => {
+  refreshModel();
+  templateModeExplicit = true;
+  const mode = $('#tplType').value;
+  if (TEMPLATE_MODES.has(mode)) { $('#f_mode').value = mode; showMode(); syncIsrcBox(); save(); }
+});
 $('#tplN').addEventListener('input', refreshModel);
 refreshModel();
 // remplace l'ancien bouton (le même modèle pour tous) : le modèle suit le type et le nombre de titres choisis
