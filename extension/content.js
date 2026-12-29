@@ -1809,8 +1809,26 @@
     if (ui.bridge.sent) return ' ➜ Envoyée à Auto Release (Firefox) : RWS et Linkfire sont pré-remplis dans sa barre latérale. (Aussi copiée, pour AIT dans Chrome.)';
     return ui.bridge.copied ? ` 📋 Ligne pour Auto Release copiée${id ? '' : ' (UPC pas encore visible : clique « Copier pour Auto Release » quand il apparaît dans l’arbre)'} : colle-la dans Auto Release.` : ' Clique « Copier pour Auto Release » pour passer la sortie à Auto Release.';
   }
+  // Ligne Auto Release construite depuis la release ouverte dans R2 (sans passer par un parcours complet)
+  async function bridgeFromOpenRelease() {
+    const t = (screen() === 'release' && titleValue()) || (roSourceRelease() || {}).title || '';
+    const rel = releaseList().filter(r => norm(r.title) === norm(t)).sort((a, b) => b.id - a.id)[0] || roSourceRelease();
+    if (!rel) { ui.status = { kind: 'err', text: 'Ouvre la release dans R2 (double-clic dans RELEASES), puis reclique.' }; render(); return false; }
+    const rows = roTrackRows(await gridOfTab(tracksTabA()) || releaseGrid());
+    const d = await get();
+    const job = d.job || {};
+    const kind = /snippet/i.test(rel.cfg) ? 'snippet' : /album|\bep\b/i.test(rel.cfg) ? 'album' : 'single';
+    const main = cleanName(rel.artists.split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0] || job.artist || '');
+    const feats = kind === 'album' ? [] : [...new Set(rows.flatMap(x => x.artists).filter(a => norm(a) !== norm(main)))];
+    const date = norm(job.title) === norm(rel.title) ? job.date : '';
+    const upc = digits(rel.upc).length >= 12 ? digits(rel.upc) : '';
+    const line = ['AUTO-R2', kind, main + (feats.length ? ' feat. ' + feats.join(' & ') : ''), cleanName(rel.title), upc, date ? frDate(date) : '', rows.map(x => x.isrc).join(',')].join('\t');
+    ui.bridge = { line, missing: !upc };
+    log('pont Auto Release (release ouverte) : ' + line);
+    return true;
+  }
   async function copyBridge() {
-    if (!ui.bridge) return;
+    if (!ui.bridge && !(await bridgeFromOpenRelease())) return;
     // l'UPC a pu apparaître depuis : on relit l'arbre
     const parts = ui.bridge.line.split('\t');
     if (!parts[4] && parts[1] !== 'video') {
@@ -2806,7 +2824,7 @@
             ${btns.map(([a, l]) => `<button data-a="${a}">${esc(l)}</button>`).join('')}
             ${paused && ui.choices ? ui.choices.map(([k, l]) => `<button data-a="choice:${k}">${esc(l)}</button>`).join('') : paused ? '<button data-a="continue">Continuer</button>' : ''}
             ${ui.busy ? '<button class="g" data-a="stop">Arrêter</button>' : ''}
-            ${ui.bridge && !ui.busy ? '<button data-a="bridge">📋 Envoyer à Auto Release</button>' : ''}
+            ${!ui.busy && (ui.bridge || screen() === 'release' || (() => { try { return roReady(); } catch (e) { return false; } })()) ? '<button data-a="bridge">📋 Envoyer à Auto Release</button>' : ''}
             ${!ui.busy && ui.watch && ui.watch.ready && norm(releaseTitleNow()) === norm(ui.watch.title) ? '<button data-a="approveNow">✅ Approuver maintenant (Q → A)</button>' : ''}
             ${!ui.busy && ui.watch ? `<button class="g" data-a="watchStop">⏹ Arrêter la surveillance (${esc(ui.watch.title)})</button>` : ''}
             ${!ui.busy && !ui.watch && s === 'release' ? '<button class="g" data-a="watch">👀 Surveiller les assets (→ A)</button>' : ''}
