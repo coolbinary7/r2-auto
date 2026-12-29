@@ -2247,12 +2247,14 @@
       await saveAndCheck('img#img_saveReleaseButton', 'la release');
       await done(N + 5);
     }
-    const sats = job.createSatellites === false ? [] : await runSatelliteSingles(job, data, run, tracks);
+    // fin de l'album = pistes + cover rattachées : on passe tout de suite la sortie à Auto Release
+    const brA = await makeBridge(job, 'album', { isrcs: tracks.map((t, k) => (run.tracks[k] && (run.tracks[k].isrc || run.tracks[k].resCode)) || t.isrc || '') });
+    // singles satellites : seulement si tu les as demandés (case décochée par défaut), jamais à cause d'un featuring
+    const sats = job.createSatellites === true ? await runSatelliteSingles(job, data, run, tracks) : [];
     run.finished = true; await saveRun(run);
     await rememberProject(job);
     const res = tracks.map((t, k) => `${k + 1}. ${t.title}${run.tracks[k] && run.tracks[k].isrc ? ' (' + run.tracks[k].isrc + (run.tracks[k].existing ? ', existante' : '') + ')' : ''}`).join(' · ');
     const extra = notes.length ? ' À vérifier : ' + notes.map(n => '« ' + n.slice(0, 120) + ' »').join(' ; ') + '.' : '';
-    const brA = await makeBridge(job, 'album', { isrcs: tracks.map((t, k) => (run.tracks[k] && (run.tracks[k].isrc || run.tracks[k].resCode)) || t.isrc || '') });
     return `Terminé ✓ album « ${job.title} » : ${N} piste(s) créées et rattachées dans l’ordre — ${res}. Cover rattachée.${sats.length ? ' Singles satellites : ' + sats.join(', ') + '.' : ''}${extra} Vérifie, puis fais toi-même les Submit Release.${brA}`;
   }
 
@@ -2755,7 +2757,7 @@
   function buttonsFor(s) {
     const b = [['run', '▶ Lancer tout']];
     if (ui.run && ui.run.stage > 0 && ui.run.stage < (ui.run.total || 7) && norm(ui.run.title) === norm(ui.jobTitle)) b.push(['resume', `↻ Reprendre (étape ${ui.run.stage + 1}/${ui.run.total || 7})`]);
-    else if (ui.run && ui.run.album && !ui.run.finished && ui.run.stage >= (ui.run.total || 7) && norm(ui.run.title) === norm(ui.jobTitle)) b.push(['resume', '↻ Reprendre (singles satellites)']);
+    else if (ui.run && ui.run.album && !ui.run.finished && ui.run.stage >= (ui.run.total || 7) && norm(ui.run.title) === norm(ui.jobTitle)) b.push(['resume', ui.jobSats ? '↻ Reprendre (singles satellites)' : '↻ Finir l’album (→ Auto Release)']);
     switch (s) {
       case 'copyRelease': b.push(['copyRelease', 'Remplir la copie']); break;
       case 'release': b.push(['release', 'Remplir la release'], ['link', 'Rattacher piste + cover']); break;
@@ -2939,7 +2941,7 @@
   // Commandes envoyées par le panneau (« Lancer dans R2 »)
   browser.storage.onChanged.addListener((ch) => {
     if (!alive()) return;
-    if (ch[JOB] && ch[JOB].newValue) { ui.jobTitle = ch[JOB].newValue.title || ''; if (!ui.busy) render(); }
+    if (ch[JOB] && ch[JOB].newValue) { ui.jobTitle = ch[JOB].newValue.title || ''; ui.jobSats = ch[JOB].newValue.createSatellites === true; if (!ui.busy) render(); }
     if (ch[STATE] && ch[STATE].newValue && !ui.busy) { ui.run = ch[STATE].newValue.run || null; render(); }
     if (ch[CMD] && ch[CMD].newValue && document.visibilityState === 'visible') {
       const c = ch[CMD].newValue;
@@ -2963,7 +2965,7 @@
   // fenêtre redimensionnée : le bandeau reste visible
   window.addEventListener('resize', () => { if (!alive() || !host || !host.style.left) return; const r = host.getBoundingClientRect(); placeHost(r.left, r.top); });
   browser.storage.local.get([JOB, STATE]).then(d => {
-    ui.jobTitle = (d[JOB] || {}).title || '';
+    ui.jobTitle = (d[JOB] || {}).title || ''; ui.jobSats = (d[JOB] || {}).createSatellites === true;
     ui.run = (d[STATE] || {}).run || null;
     render();
   }).catch(() => {});

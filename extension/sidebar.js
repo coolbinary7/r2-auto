@@ -66,7 +66,7 @@ function showJob(j) {
   $('#f_mode').value = ['snippet', 'video', 'album', 'satellites'].includes(j.mode) ? j.mode : 'single';
   if (TEMPLATE_MODES.has(j.mode)) $('#tplType').value = j.mode;
   $('#f_satelliteFeats').value = (j.satelliteFeats || []).map(x => x.title + ' | ' + (x.feats || []).join(', ')).join('\n');
-  $('#f_satelliteAfterAlbum').checked = j.createSatellites !== false;
+  $('#f_satelliteAfterAlbum').checked = j.createSatellites === true;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
   $('#f_albumVersion').value = j.mode === 'album' ? (j.version || '') : '';
   $('#f_videoVersion').value = j.videoVersion || versionOfCat(j.videoCategory || 'Official Music Video'); $('#f_videoCategory').value = j.videoCategory || 'Official Music Video';
