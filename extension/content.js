@@ -1827,7 +1827,7 @@
     const rows = roTrackRows(await gridOfTab(tracksTabA()) || releaseGrid());
     const d = await get();
     const job = d.job || {};
-    const kind = /snippet/i.test(rel.cfg) ? 'snippet' : /album|\bep\b/i.test(rel.cfg) ? 'album' : 'single';
+    const kind = /snippet/i.test(rel.cfg) ? 'snippet' : /album|e?ep/i.test(rel.cfg) ? 'album' : 'single';
     const main = cleanName(rel.artists.split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0] || job.artist || '');
     const feats = kind === 'album' ? [] : [...new Set(rows.flatMap(x => x.artists).filter(a => norm(a) !== norm(main)))];
     const date = norm(job.title) === norm(rel.title) ? job.date : '';
