@@ -60,7 +60,7 @@ export default {
       }
       return respond({error:"Route introuvable."}, 404);
     } catch (error) {
-      const status = Number(error.status) || 400;
+      const status = Number(error.status) || 500;
       return respond({error:error.message || "Erreur Track ID."}, status);
     }
   }
