@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track ID — Déclarer une release</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <a class="wordmark" href="../">AUTO R2 <span>TRACK ID</span></a>
+      <p>Les informations de ta sortie, réunies au même endroit.</p>
+    </header>
+
+    <section class="intro">
+      <div>
+        <p class="eyebrow">FORMULAIRE DE SORTIE</p>
+        <h1>Prépare ta release</h1>
+        <p class="sub">Renseigne les informations une seule fois. Les champs de piste s’adaptent au type de sortie.</p>
+      </div>
+      <div class="steps"><b>01</b> Informations <i>→</i> <b>02</b> Pistes <i>→</i> <b>03</b> Envoyer</div>
+    </section>
+
+    <form id="release-form">
+      <label class="trap" aria-hidden="true">Site web<input name="website" tabindex="-1" autocomplete="off"></label>
+      <section class="card">
+        <div class="section-head"><span>01</span><div><h2>La sortie</h2><p>Les informations communes aux pistes.</p></div></div>
+        <div class="grid">
+          <label class="wide">Type de sortie
+            <select name="releaseType" id="release-type" required>
+              <option value="single">Single</option>
+              <option value="ep">EP</option>
+              <option value="album">Album</option>
+              <option value="free">Free (autre type)</option>
+            </select>
+          </label>
+          <label id="release-title-wrap" class="wide" hidden>Titre de l’EP ou de l’album
+            <input name="releaseTitle" id="release-title" maxlength="180" autocomplete="off">
+          </label>
+          <label>Artiste principal
+            <input name="primaryArtist" required maxlength="160" autocomplete="off" placeholder="Nom exact affiché dans R2">
+          </label>
+          <label>Date de sortie
+            <input name="releaseDate" type="date" required>
+          </label>
+          <label id="release-version-wrap" class="wide" hidden>Version de l’EP ou de l’album
+            <input name="releaseVersion" maxlength="120" placeholder="Ex. Deluxe, Réédition">
+          </label>
+          <label>Genre
+            <input name="genre" maxlength="100" placeholder="Ex. Afrobeats">
+          </label>
+          <label>Label
+            <input name="label" maxlength="120">
+          </label>
+          <label>Territoire
+            <input name="territory" value="Monde" maxlength="100">
+          </label>
+          <label>UPC <span class="hint">(laisser vide pour le générer)</span>
+            <input name="upc" inputmode="numeric" maxlength="14">
+          </label>
+          <label class="wide">Lien de la cover
+            <input name="coverUrl" type="url" placeholder="https://…">
+          </label>
+        </div>
+        <details class="credits">
+          <summary>Crédits communs (facultatif)</summary>
+          <div class="grid compact">
+            <label>Auteurs<input name="commonWriters" maxlength="500" placeholder="Sépare les noms par des virgules"></label>
+            <label>Compositeurs<input name="commonComposers" maxlength="500"></label>
+            <label>Producteurs<input name="commonProducers" maxlength="500"></label>
+            <label>Mix / Master<input name="commonMix" maxlength="500"></label>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" id="track-section">
+        <div class="section-head"><span>02</span><div><h2 id="track-heading">La piste</h2><p id="track-sub">Un single correspond à une piste.</p></div></div>
+        <div id="tracks"></div>
+        <button type="button" class="add-track" id="add-track">＋ Ajouter une piste</button>
+      </section>
+
+      <section class="card free-card" id="free-section" hidden>
+        <div class="section-head"><span>02</span><div><h2>Type Free</h2><p>Les règles de ce type seront précisées avant la génération Auto R2.</p></div></div>
+        <label class="wide">Précisions sur la sortie Free
+          <textarea name="freeDetails" rows="4" maxlength="2000" placeholder="Décris brièvement les éléments à traiter."></textarea>
+        </label>
+        <p class="callout">Cette demande sera enregistrée dans Track ID. L’export Auto R2 restera en attente jusqu’à ce que le parcours Free soit défini.</p>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><span>03</span><div><h2>Qui nous envoie ces informations ?</h2><p>Pour te contacter si une information doit être corrigée.</p></div></div>
+        <div class="grid">
+          <label>Nom
+            <input name="contactName" required maxlength="120" autocomplete="name">
+          </label>
+          <label>E-mail
+            <input name="contactEmail" type="email" required maxlength="254" autocomplete="email">
+          </label>
+        </div>
+        <label class="wide">Note à l’équipe <span class="hint">(facultatif)</span>
+          <textarea name="notes" rows="3" maxlength="2000" placeholder="Information utile pour la mise en ligne"></textarea>
+        </label>
+      </section>
+
+      <div class="submit-row">
+        <p>Les liens fournis sont enregistrés avec la demande. Aucun fichier audio n’est téléversé ici.</p>
+        <button class="primary" type="submit" id="submit-button">Envoyer la release <span>→</span></button>
+      </div>
+      <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
+    </form>
+    <footer>Track ID <span>·</span> formulaire de livraison Auto R2</footer>
+  </main>
+
+  <template id="track-template">
+    <article class="track-card">
+      <div class="track-top"><h3>Piste <span class="track-number"></span></h3><button type="button" class="remove-track" aria-label="Supprimer cette piste">Retirer</button></div>
+      <div class="grid">
+        <label class="wide field-track-title">Titre de la piste
+          <input data-field="title" required maxlength="180" autocomplete="off">
+        </label>
+        <label>Version de la piste
+          <input data-field="version" maxlength="120" placeholder="Remix, Instrumental…">
+        </label>
+        <label>Artiste principal de la piste <span class="hint">(vide = artiste de la sortie)</span>
+          <input data-field="artist" maxlength="160">
+        </label>
+        <label class="wide">Featuring
+          <input data-field="featuring" maxlength="500" placeholder="Noms exacts, séparés par des virgules">
+        </label>
+        <label>Auteurs<input data-field="writers" maxlength="500"></label>
+        <label>Compositeurs<input data-field="composers" maxlength="500"></label>
+        <label>Producteurs<input data-field="producers" maxlength="500"></label>
+        <label>Mix / Master<input data-field="mix" maxlength="500"></label>
+        <label>Genre de la piste <span class="hint">(vide = genre de la sortie)</span><input data-field="genre" maxlength="100"></label>
+        <label>ISRC <span class="hint">(vide = le générer)</span><input data-field="isrc" maxlength="20" placeholder="Ex. FRABC2600001"></label>
+        <label>Durée <span class="hint">(M:SS)</span><input data-field="duration" inputmode="numeric" placeholder="3:24" pattern="[0-9]{1,2}:[0-9]{2}" required></label>
+        <label class="wide">Lien audio
+          <input data-field="audioUrl" type="url" required placeholder="https://…">
+        </label>
+      </div>
+    </article>
+  </template>
+</body>
+</html>
