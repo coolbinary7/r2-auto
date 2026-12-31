@@ -24,7 +24,7 @@
       <div class="steps"><b>01</b> Informations <i>→</i> <b>02</b> Pistes <i>→</i> <b>03</b> Envoyer</div>
     </section>
 
-    <form id="release-form">
+    <form id="release-form">\n      <label class="trap" aria-hidden="true">Site web<input name="website" tabindex="-1" autocomplete="off"></label>
       <section class="card">
         <div class="section-head"><span>01</span><div><h2>La sortie</h2><p>Les informations communes aux pistes.</p></div></div>
         <div class="grid">
@@ -135,7 +135,7 @@
         <label>Mix / Master<input data-field="mix" maxlength="500"></label>
         <label>Genre de la piste <span class="hint">(vide = genre de la sortie)</span><input data-field="genre" maxlength="100"></label>
         <label>ISRC <span class="hint">(vide = le générer)</span><input data-field="isrc" maxlength="20" placeholder="Ex. FRABC2600001"></label>
-        <label>Durée <span class="hint">(M:SS)</span><input data-field="duration" inputmode="numeric" placeholder="3:24" pattern="[0-9]{1,2}:[0-9]{2}"></label>
+        <label>Durée <span class="hint">(M:SS)</span><input data-field="duration" inputmode="numeric" placeholder="3:24" pattern="[0-9]{1,2}:[0-9]{2}" required></label>
         <label class="wide">Lien audio
           <input data-field="audioUrl" type="url" required placeholder="https://…">
         </label>
