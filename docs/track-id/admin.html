@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track ID — Espace interne</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <style>
+    .admin-wrap{max-width:1120px;margin:0 auto;padding:28px 16px 60px}.admin-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}.admin-top h1{margin:0;font-size:25px}.admin-grid{display:grid;grid-template-columns:330px 1fr;gap:14px}.admin-card{padding:20px;border:1px solid #dce4ea;border-radius:14px;background:#fff;box-shadow:0 12px 34px rgba(20,42,58,.06)}.login{max-width:440px;margin:60px auto}.sub-list{display:grid;gap:7px;max-height:70vh;overflow:auto}.item{padding:12px;border:1px solid #e4eaee;border-radius:9px;background:#fff;text-align:left;cursor:pointer}.item.active{border-color:#52a4be;background:#f0f9fc}.item b,.item small{display:block}.item small{margin-top:3px;color:#778590}.detail-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.detail-head h2{margin:0}.export{margin-top:14px;padding:14px;border-radius:9px;background:#f3f6f8;color:#24313a;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:50vh;overflow:auto}.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0}.small-btn{padding:8px 11px;border:1px solid #c8d5dc;border-radius:7px;background:white;color:#24313a;font:inherit;font-size:12px;font-weight:700;cursor:pointer}.small-btn.primary{border:0;background:#087da8;color:white}.muted{color:#778590;font-size:13px}.error{color:#aa313d}.badge{padding:3px 8px;border-radius:20px;background:#e9f3f6;color:#17647e;font-size:11px;font-weight:750}@media(max-width:760px){.admin-grid{grid-template-columns:1fr}.sub-list{max-height:35vh}}
+  </style>
+</head>
+<body>
+  <main class="admin-wrap">
+    <header class="admin-top"><div><a class="wordmark" href="./">TRACK ID</a><h1 style="margin-top:8px">Espace de traitement</h1></div><button id="logout" class="small-btn" hidden>Se déconnecter</button></header>
+    <section id="login" class="admin-card login">
+      <h2>Connexion interne</h2>
+      <p class="muted">Accès réservé à l’équipe Track ID.</p>
+      <form id="login-form"><label>Mot de passe administrateur<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" style="margin-top:14px;width:100%" type="submit">Ouvrir Track ID</button></form>
+      <p id="login-message" class="muted" role="status"></p>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="admin-grid">
+        <aside class="admin-card"><div class="detail-head"><h2>Demandes</h2><button id="refresh" class="small-btn">Actualiser</button></div><p id="count" class="muted">—</p><div id="submission-list" class="sub-list"></div></aside>
+        <article class="admin-card">
+          <div id="empty-state" class="muted">Sélectionne une demande pour voir ses détails.</div>
+          <div id="submission-detail" hidden>
+            <div class="detail-head"><h2 id="detail-title"></h2><span id="detail-type" class="badge"></span></div>
+            <p id="detail-meta" class="muted"></p>
+            <div class="bar"><label style="min-width:180px">État<select id="status"><option value="new">Nouveau</option><option value="in_progress">En cours</option><option value="done">Traité</option></select></label><button id="save-status" class="small-btn">Enregistrer l’état</button><button id="copy-export" class="small-btn primary">Copier le format Auto R2</button></div>
+            <p id="detail-note" class="muted"></p>
+            <pre id="export-text" class="export"></pre>
+            <details style="margin-top:16px"><summary>Voir la demande complète</summary><pre id="payload-json" class="export"></pre></details>
+          </div>
+        </article>
+      </div>
+      <p id="dashboard-message" class="muted" role="status"></p>
+    </section>
+  </main>
+  <script>
+  (() => {
+    const base=String(window.TRACK_ID_API_BASE||"").replace(/\/$/,""), tokenKey="trackIdSession";
+    const login=document.querySelector("#login"), dashboard=document.querySelector("#dashboard");
+    const list=document.querySelector("#submission-list"), detail=document.querySelector("#submission-detail");
+    let currentId="", items=[];
+    const esc=value=>String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    async function api(path,options={}) {
+      if(!base||base.includes("REPLACE_WITH")) throw new Error("Le serveur Track ID n’est pas encore raccordé.");
+      const headers={"Content-Type":"application/json",...(options.headers||{})}, token=sessionStorage.getItem(tokenKey);
+      if(token) headers.Authorization="Bearer "+token;
+      const response=await fetch(base+path,{...options,headers});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok) { if(response.status===401) logout(); throw new Error(data.error||"Erreur serveur."); }
+      return data;
+    }
+    function logout(){sessionStorage.removeItem(tokenKey);login.hidden=false;dashboard.hidden=true;document.querySelector("#logout").hidden=true;}
+    function showDashboard(){login.hidden=true;dashboard.hidden=false;document.querySelector("#logout").hidden=false;load();}
+    async function load(){
+      try{
+        const data=await api("/api/admin/submissions");
+        items=data.submissions||[];document.querySelector("#count").textContent=items.length+" demande(s)";
+        list.replaceChildren();
+        if(!items.length){list.innerHTML='<p class="muted">Aucune demande pour le moment.</p>';return;}
+        items.forEach(item=>{
+          const button=document.createElement("button");button.className="item"+(item.id===currentId?" active":"");
+          button.innerHTML="<b>"+esc(item.release_title||"Titre à préciser")+"</b><small>"+esc(item.primary_artist||"")+" · "+esc(item.release_type)+" · "+esc(item.created_at)+"</small>";
+          button.addEventListener("click",()=>select(item.id));list.append(button);
+        });
+        if(currentId) select(currentId); else select(items[0].id);
+      }catch(error){document.querySelector("#dashboard-message").textContent=error.message;}
+    }
+    function select(id){
+      currentId=id;const item=items.find(x=>x.id===id);if(!item)return;
+      document.querySelector("#empty-state").hidden=true;detail.hidden=false;
+      document.querySelector("#detail-title").textContent=item.release_title||"Free — "+item.primary_artist;
+      document.querySelector("#detail-type").textContent=String(item.release_type||"").toUpperCase();
+      document.querySelector("#detail-meta").textContent=(item.primary_artist||"")+" · sortie "+(item.release_date||"")+" · reçue "+(item.created_at||"");
+      document.querySelector("#status").value=item.status||"new";
+      document.querySelector("#detail-note").textContent="Contact : "+(item.contact_name||"")+" — "+(item.contact_email||"")+" · notification : "+(item.email_status||"non configurée");
+      document.querySelector("#export-text").textContent=item.auto_r2_text||"Export Auto R2 en attente : le parcours Free doit être précisé.";
+      document.querySelector("#copy-export").disabled=!item.auto_r2_text;
+      document.querySelector("#payload-json").textContent=JSON.stringify(item.payload||{},null,2);
+      document.querySelectorAll(".item").forEach((button,index)=>button.classList.toggle("active",items[index]?.id===id));
+    }
+    document.querySelector("#login-form").addEventListener("submit",async event=>{
+      event.preventDefault();const message=document.querySelector("#login-message");message.textContent="";
+      try{const data=await api("/api/admin/login",{method:"POST",body:JSON.stringify({password:document.querySelector("#password").value})});sessionStorage.setItem(tokenKey,data.token);document.querySelector("#password").value="";showDashboard();}
+      catch(error){message.className="error";message.textContent=error.message;}
+    });
+    document.querySelector("#refresh").addEventListener("click",load);
+    document.querySelector("#logout").addEventListener("click",logout);
+    document.querySelector("#save-status").addEventListener("click",async()=>{
+      if(!currentId)return;
+      try{await api("/api/admin/submissions/"+encodeURIComponent(currentId),{method:"PATCH",body:JSON.stringify({status:document.querySelector("#status").value})});document.querySelector("#dashboard-message").textContent="État enregistré.";await load();}
+      catch(error){document.querySelector("#dashboard-message").textContent=error.message;}
+    });
+    document.querySelector("#copy-export").addEventListener("click",async()=>{
+      try{await navigator.clipboard.writeText(document.querySelector("#export-text").textContent);document.querySelector("#dashboard-message").textContent="Format Auto R2 copié.";}
+      catch{document.querySelector("#dashboard-message").textContent="Copie refusée par le navigateur. Sélectionne le texte affiché.";}
+    });
+    if(sessionStorage.getItem(tokenKey))showDashboard();
+  })();
+  </script>
+</body>
+</html>
