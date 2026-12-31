@@ -69,8 +69,11 @@ export default {
 async function readJson(request) {
   const length = Number(request.headers.get("Content-Length") || 0);
   if (length > MAX_BODY_BYTES) throw httpError("Demande trop volumineuse.", 413);
+  let raw;
+  try { raw = await request.text(); } catch { throw httpError("Corps de demande illisible.", 400); }
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) throw httpError("Demande trop volumineuse.", 413);
   let value;
-  try { value = await request.json(); } catch { throw httpError("Données JSON invalides.", 400); }
+  try { value = JSON.parse(raw); } catch { throw httpError("Données JSON invalides.", 400); }
   return value && typeof value === "object" ? value : {};
 }
 
