@@ -1,0 +1,11 @@
+name = "track-id-api"
+main = "src/index.js"
+compatibility_date = "2026-12-31"
+
+[vars]
+PUBLIC_ORIGIN = "https://coolbinary7.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "track-id"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
