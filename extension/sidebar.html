@@ -69,6 +69,8 @@
       <p class="hint"><b>Album :</b> la release est copiée en <b>eAlbum Audio</b>, puis une piste est créée par titre, dans l’ordre ci-dessous (ISRC fourni ou généré, durée, crédits propres à chaque piste), la cover est faite, et tout est rattaché. Si ça s’arrête au milieu, « Reprendre » continue sans recréer ce qui existe.</p>
       <p class="hint"><b>Au lancement :</b> création de l’album/EP (pistes + cover), puis envoi à Auto Release. Les featurings restent sur les pistes de l’album : aucun single n’est créé, sauf si tu coches la case ci-dessous.</p>
       <label class="chk"><input id="f_satelliteAfterAlbum" type="checkbox"> Créer les singles satellites après l’album / EP</label>
+      <label class="chk"><input id="f_albumReissue" type="checkbox"> Réédition : réutiliser les anciennes pistes et leurs ISRC</label>
+      <p class="hint">Au lancement, Auto R2 te demandera d’ouvrir l’album/EP précédent. Les pistes reconnues garderont leur ressource; seules les nouvelles pistes seront créées, dans l’ordre de cette tracklist. Si un ISRC est ambigu, il te sera demandé dans la fiche de la piste.</p>
       <label>Version de l’album <small>(facultatif)</small><input id="f_albumVersion" placeholder="ex. Deluxe"></label>
       <div id="albRecap" class="recap"></div>
       <div id="tracks"></div>

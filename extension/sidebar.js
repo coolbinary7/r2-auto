@@ -18,7 +18,7 @@ const DEFAULTS = {
   fixYears: true
 };
 
-const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc'];
+const FIELDS = ['title', 'artist', 'feats', 'date', 'writers', 'producers', 'mix', 'duration', 'genre', 'isrcAuto', 'isrc', 'mode', 'snippets', 'srcIsrc', 'videoVersion', 'videoCategory', 'videoDuration', 'director', 'videoProducer', 'videoIsrc', 'reissue'];
 const LABELS = { isrc: 'ISRC (audio)', snippets: 'durées des snippets', title: 'titre', artist: 'artiste', feats: 'featurings', date: 'date', writers: 'auteurs', producers: 'producteurs', mix: 'mix & master', duration: 'durée' };
 
 function readJob() {
@@ -44,6 +44,7 @@ function readJob() {
     satelliteFeats: $('#f_satelliteFeats').value.split('\n').map(line => { const i = line.indexOf('|'); return i < 0 ? null : { title: line.slice(0, i).trim(), feats: line.slice(i + 1).split(/[,;]/).map(x => x.trim()).filter(Boolean) }; }).filter(Boolean),
     version: $('#f_mode').value === 'album' ? $('#f_albumVersion').value.trim() : undefined,
     createSatellites: $('#f_mode').value === 'album' ? $('#f_satelliteAfterAlbum').checked : undefined,
+    reissue: $('#f_mode').value === 'album' ? $('#f_albumReissue').checked : undefined,
     toConfirm: currentConfirm,
     extra: currentExtra
   };
@@ -67,6 +68,7 @@ function showJob(j) {
   if (TEMPLATE_MODES.has(j.mode)) $('#tplType').value = j.mode;
   $('#f_satelliteFeats').value = (j.satelliteFeats || []).map(x => x.title + ' | ' + (x.feats || []).join(', ')).join('\n');
   $('#f_satelliteAfterAlbum').checked = j.createSatellites === true;
+  $('#f_albumReissue').checked = j.reissue === true;
   if (Array.isArray(j.tracks)) currentTracks = j.tracks;
   $('#f_albumVersion').value = j.mode === 'album' ? (j.version || '') : '';
   $('#f_videoVersion').value = j.videoVersion || versionOfCat(j.videoCategory || 'Official Music Video'); $('#f_videoCategory').value = j.videoCategory || 'Official Music Video';

@@ -626,7 +626,8 @@
       if (!title && wantedTitle) title = cells.find(c => norm(c) === norm(wantedTitle)) || '';
       if (!title) title = cells.filter(c => c && !/^[\d:.\s]+$/.test(c) && c.length > 1).sort((a, b) => b.length - a.length)[0] || '?';
       const isrcLink = [...tr.querySelectorAll('a[href*="cmd=loadTrack"]')].map(txt).find(Boolean) || '';
-      out.push({ row: tr, title, isrc: isrcLink, isNew, cells });
+      const resourceRef = links.map(h => h.match(/(?:loadTrackHistory|loadTrack)\(['"]?(\d+)/)).find(Boolean);
+      out.push({ row: tr, title, isrc: isrcLink, resourceId: resourceRef ? +resourceRef[1] : 0, isNew, cells });
     }
     return out;
   }
@@ -1176,7 +1177,16 @@
       }
       const nT = await deleteOldTracks(null);
       const left = readTracks().filter(t => !t.isNew).length;
-      const nC = job.mode === 'snippet' ? 0 : await unlinkOldCover();
+      let nC = 0;
+      if (job.mode !== 'snippet') {
+        if (job.mode === 'album' && job.reissue) {
+          await showUnseq();
+          run.reissueHasCover = coverRows().length > 0;
+          await showTracks();
+          if (run.reissueHasCover) log('réédition : cover de l’ancienne release conservée');
+          else nC = await unlinkOldCover();
+        } else nC = await unlinkOldCover();
+      }
       log(`ménage : ${nT} piste(s), ${nC} cover retirée(s)`);
       if (set.autoSave !== false) await saveAndCheck('img#img_saveReleaseButton', 'la release');
       await step('release', left ? 'ancienne piste à retirer à la main' : 'ok');
@@ -2020,7 +2030,7 @@
     genre: t.genre || job.genre, duration: t.duration || '',
     isrc: t.isrc || '', isrcAuto: !t.isrc, featAsArtist: true
   });
-  const albumSig = (job) => (job.tracks || []).map(t => norm(t.title) + '|' + norm(t.version || '')).join('#');
+  const albumSig = (job) => (job.tracks || []).map(t => norm(t.title) + '|' + norm(t.version || '')).join('#') + '|reissue:' + (job.reissue === true ? '1' : '0');
   async function runAlbum(job, data, resume) {
     const set = { ...data.set, configuration: data.set.albumConfiguration || 'eAlbum Audio' };
     const tracks = job.tracks || [];
@@ -2028,22 +2038,105 @@
     const N = tracks.length, TOTAL = N + 5;
     const prev = data.state.run;
     const run = (resume && prev && prev.album && norm(prev.title) === norm(job.title) && prev.sig === albumSig(job)) ? prev
-      : { album: true, title: job.title, sig: albumSig(job), stage: 0, old: [], oldCodes: [], tracks: tracks.map(() => ({})) };
+      : { album: true, reissue: job.reissue === true, title: job.title, sig: albumSig(job), stage: 0, old: [], oldCodes: [], tracks: tracks.map(() => ({})) };
     if (!resume) await browser.storage.local.set({ [STATE]: { steps: {}, run } });
     const done = async (n) => { run.stage = n; run.total = TOTAL; await saveRun(run); log(`étape ${n}/${TOTAL} terminée`); };
     const D = { ...data, set, job };
     log(`=== ${resume ? 'reprise à l’étape ' + (run.stage + 1) : 'départ'} : album ${job.artist} – ${job.title} · ${N} piste(s) (Auto R2 ${VERSION})`);
 
-    // 1. Copie de la release modèle, en eAlbum Audio
+    // 1. Copie de la release modèle ou, en mode réédition, de l’ancienne release choisie dans R2
     if (run.stage < 1) {
       if (screen() !== 'copyRelease') {
-        say(`1/${TOTAL} · Recherche de la dernière sortie de ${job.artist}…`);
         await ensureProject(job);
-        let model = await findLatestArtistRelease(job.artist, job.title, job.feats);
-        if (!model) {
-          const r = await pause(`Pas de sortie de « ${job.artist} » dans ce que je vois. Ouvre le projet du label (ou clic droit → Copy sur la release à copier) : je continue tout seul.`,
-            () => screen() === 'copyRelease' || !!(model = scanArtistReleases(job.artist, job.title, job.feats)[0]));
-          if (r === 'stop') throw new Stop();
+        let model = null;
+        if (job.reissue) {
+          const isAlbumRelease = (r) => /album|\bep\b/i.test(r.cfg || '') && !/\[copy\]/i.test(r.title);
+          const isSelected = (r) => r.td && (r.td.classList.contains('selectedTreeRow') || r.td.querySelector('.selectedTreeRow') || r.el.closest('.selectedTreeRow'));
+          const openReissueModel = () => {
+            if (screen() !== 'release' || !titleValue() || /\[copy\]/i.test(titleValue())) return null;
+            const activeTitle = norm(titleValue());
+            const matches = releaseList().filter(r => isAlbumRelease(r) && norm(r.title) === activeTitle && (!job.artist || r.names.includes(norm(job.artist))));
+            return matches.find(isSelected) || (matches.length === 1 ? matches[0] : null);
+          };
+          if (!run.reissueTrackMap) {
+            if (screen() === 'copyRelease') throw new Error('Pour une réédition, relance depuis la fiche et ouvre l’ancienne release album/EP dans R2 avant de copier.');
+            say('Réédition · ouvre l’album ou l’EP précédent dans R2 pour sélectionner ses ressources…');
+            let source = openReissueModel();
+            if (!source) {
+              const r = await pause('Réédition : ouvre la release précédente de cet album/EP dans R2. Je lis sa tracklist et ses ISRC avant de copier.',
+                () => !!(source = openReissueModel()));
+              if (r === 'stop') throw new Stop();
+            }
+            if (!source) throw new Error('Ancienne release non identifiée. Ouvre une release album/EP de cet artiste, puis reprends.');
+            await showTracks();
+            const sourceTracks = await waitTracks(15000);
+            if (!sourceTracks.length) throw new Error('Tracklist de l’ancienne release illisible. Ouvre son onglet Tracks puis reprends.');
+            const firstTrack = sourceTracks.find(t => t.title && !t.isNew);
+            if (firstTrack) await findResourceNode(firstTrack.title, { cover: false, timeout: 10000 });
+            const nodes = resourceList().filter(r => !r.cover);
+            const codeOf = (row) => {
+              const m = String(row.isrc || '').match(/\b[A-Z]{2}[A-Z0-9]{3}\d{7}\b/i) ||
+                String((row.cells || []).join(' ')).match(/\b[A-Z]{2}[A-Z0-9]{3}\d{7}\b/i);
+              return m ? m[0].toUpperCase() : '';
+            };
+            const trackMap = tracks.map((t, k) => {
+              const matches = sourceTracks.filter(r => !r.isNew && norm(r.title) === norm(t.title));
+              const supplied = String(t.isrc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+              if (!matches.length) return { reuse: false, code: supplied };
+              if (matches.length > 1 && !supplied) {
+                throw new Error(`Réédition interrompue : « ${t.title} » apparaît plusieurs fois dans l’ancienne release. Renseigne l’ISRC exact dans la ligne de la piste ${k + 1}, puis relance.`);
+              }
+              if (matches.length && t.version && !supplied) {
+                throw new Error(`Réédition interrompue : « ${t.title} » comporte une version distincte. Renseigne son ISRC exact dans la ligne de la piste ${k + 1}, puis relance.`);
+              }
+              let matched = matches[0];
+              if (supplied) {
+                const exact = matches.find(r => codeOf(r) === supplied || nodes.some(n => n.id === r.resourceId && String(n.code).toUpperCase() === supplied));
+                if (exact) matched = exact;
+                else return { reuse: false, code: supplied };
+              }
+              let node = nodes.find(n => matched.resourceId && n.id === matched.resourceId);
+              const rowCode = codeOf(matched);
+              if (!node && rowCode) node = nodes.find(n => String(n.code).toUpperCase() === rowCode);
+              if (!node) {
+                const sameTitle = nodes.filter(n => norm(n.title) === norm(t.title));
+                if (sameTitle.length === 1) node = sameTitle[0];
+                else if (sameTitle.length > 1) {
+                  throw new Error(`Réédition interrompue : plusieurs ressources correspondent à « ${t.title} ». Renseigne l’ISRC exact dans la ligne de la piste ${k + 1}, puis relance.`);
+                }
+              }
+              const code = rowCode || (node && String(node.code || '').toUpperCase()) || supplied;
+              if (!code) {
+                throw new Error(`Réédition interrompue : je n’ai pas pu identifier l’ISRC de « ${t.title} ». Renseigne l’ISRC exact dans la ligne de la piste ${k + 1}, puis relance.`);
+              }
+              return { reuse: true, code, sourceTitle: matched.title, resourceId: matched.resourceId || (node && node.id) || 0 };
+            });
+            run.reissueSource = { id: source.id, title: source.title, cfg: source.cfg };
+            run.reissueTrackMap = trackMap;
+            await saveRun(run);
+            say(`Réédition confirmée : « ${source.title} » · ${trackMap.filter(x => x.reuse).length} piste(s) réutilisée(s), ${trackMap.filter(x => !x.reuse).length} nouvelle(s).`);
+          }
+          tracks.forEach((t, k) => {
+            const mapping = run.reissueTrackMap[k];
+            if (mapping && mapping.code) t.isrc = mapping.code;
+          });
+          model = releaseList().find(r => r.id === run.reissueSource.id) || null;
+          if (!model) {
+            const r = await pause(`Ouvre à nouveau l’ancienne release « ${run.reissueSource.title} » dans R2. Je reprends sa copie.`,
+              () => !!(model = releaseList().find(x => x.id === run.reissueSource.id)));
+            if (r === 'stop') throw new Stop();
+          }
+          if (!model) throw new Error('Ancienne release introuvable dans l’arbre R2. Ouvre le projet correspondant puis reprends.');
+          if (/^e(?:album|ep) audio$/i.test(model.cfg || '')) set.configuration = model.cfg;
+        } else {
+          say(`1/${TOTAL} · Recherche de la dernière sortie de ${job.artist}…`);
+          let found = await findLatestArtistRelease(job.artist, job.title, job.feats);
+          if (!found) {
+            const r = await pause(`Pas de sortie de « ${job.artist} » dans ce que je vois. Ouvre le projet du label (ou clic droit → Copy sur la release à copier) : je continue tout seul.`,
+              () => screen() === 'copyRelease' || !!(found = scanArtistReleases(job.artist, job.title, job.feats)[0]));
+            if (r === 'stop') throw new Stop();
+          }
+          model = found;
         }
         const dup = newReleaseNode(job, model ? model.id : 0) || copyOfModel(model);
         if (dup && screen() !== 'copyRelease') {
@@ -2064,14 +2157,14 @@
         }
         if (model && screen() !== 'copyRelease' && run.stage < 1) {
           run.modelTitle = model.title; run.modelId = model.id;
-          if (!model.exact) run.modelArtists = model.artists;
-          say(`1/${TOTAL} · Modèle : « ${model.title} ». Copie…`);
+          if (!model.exact && !job.reissue) run.modelArtists = model.artists;
+          say(job.reissue ? `1/${TOTAL} · Copie de « ${model.title} » pour la réédition…` : `1/${TOTAL} · Modèle : « ${model.title} ». Copie…`);
           for (let i = 0; i < 2 && screen() !== 'copyRelease'; i++) { await contextCopy(model.el); await waitScreen('copyRelease', 8000); }
         }
         if (run.stage < 1) await until(() => screen() === 'copyRelease', 500, 'Fais clic droit → Copy sur la release à copier, je prends la suite.');
       }
       if (run.stage < 1) {
-        say(`1/${TOTAL} · Copie de la release (eAlbum Audio)…`);
+        say(`1/${TOTAL} · Copie de la release (${set.configuration})…`);
         await ACTIONS.copyRelease(D);
         await done(1);
       }
@@ -2099,10 +2192,12 @@
       // piste déjà existante dans R2 (sortie en single, par ex.) : on la reprend telle quelle, on ne la recrée pas
       if (!run.tracks[k].created) {
         const want = String(t.isrc || '').toUpperCase();
+        const reissueMap = job.reissue && run.reissueTrackMap ? run.reissueTrackMap[k] : null;
+        const allowTitleReuse = !job.reissue || !!(reissueMap && reissueMap.reuse);
         let ex = null;
         if (want) ex = await findResourceNode('', { cover: false, codes: [want], timeout: 8000 });
         if (ex && String(ex.code).toUpperCase() !== want) ex = null;
-        if (!ex) {
+        if (!ex && allowTitleReuse) {
           await findResourceNode(t.title, { cover: false, timeout: 6000 });
           const same = resourceList().filter(r => !r.cover && norm(r.title) === norm(t.title) && (!t.version || norm(r.text).includes(norm(t.version))));
           const created = new Set(run.tracks.filter(x => x.resCode).map(x => x.resCode));
@@ -2127,7 +2222,7 @@
             await openNode(ex.el); await waitIdle();
             if (await waitFor(() => screen() === 'resourceAudio' && titleIs(t.title), 20000)) {
               const ti0 = $id('title'); const locked = ti0 && /viewOnlyInput/.test(ti0.className);
-              if (!locked && (t.feats || []).length) {
+              if (!job.reissue && !locked && (t.feats || []).length) {
                 say(`${lab} : featurings en Artist sur la piste existante…`);
                 await openTab('tabBar_resources_contributors_tab_div_a', () => vis('img#img_secondary_contributors_add'), 'Contributors');
                 const can = await canonFn();
@@ -2182,7 +2277,11 @@
       run.tracks[k].ok = true;
       await done(st);
     }
-    // Cover de l'album : copie de la dernière piste en image, titre = titre de l'album
+    // Cover de l’album : en réédition, garder celle copiée avec l’ancienne release si elle existe
+    if (job.reissue && run.reissueHasCover) {
+      if (run.stage < N + 3) { say(`${N + 3}/${TOTAL} · Cover de l’ancienne release conservée…`); await done(N + 3); }
+      if (run.stage < N + 4) await done(N + 4);
+    } else {
     const albumJob = { ...job, mode: 'single', version: job.version || '' };
     if (run.stage < N + 3) {
       const cov0 = run.resumeScan ? ownCover(job) : null;
@@ -2206,6 +2305,7 @@
       say(`${N + 4}/${TOTAL} · Cover : taille, résolution, format…`);
       await ACTIONS.resourceImage({ ...D, job: albumJob }, 'cleanup');
       await done(N + 4);
+    }
     }
     // Rattachement : toutes les pistes dans l'ordre, puis la cover
     if (run.stage < N + 5) {
