@@ -38,7 +38,7 @@
     const isFree = value === "free";
     titleWrap.hidden = !isAlbum;
     versionWrap.hidden = !isAlbum;
-    document.querySelector("#release-title").required = isAlbum;
+    document.querySelector("#release-title").required = isAlbum;\n    document.querySelector("[name=\\"coverUrl\\"]").required = isAlbum;
     trackSection.hidden = isFree;
     freeSection.hidden = !isFree;
     document.querySelector('[name="freeDetails"]').required = isFree;
