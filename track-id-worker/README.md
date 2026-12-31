@@ -20,7 +20,7 @@ npx wrangler secret put SESSION_SECRET
 npx wrangler secret put RESEND_API_KEY
 ```
 
-Les champs d’e-mail et d’expéditeur peuvent être ajoutés sous `[vars]` dans la configuration du Worker. Le lien audio et la cover sont stockés comme URL; aucun fichier n’est transféré. Le type Free est conservé dans les demandes, mais ne génère pas de texte Auto R2 tant que ses règles n’ont pas été définies.
+Définis aussi `NOTIFICATION_EMAIL` et `RESEND_FROM` comme secrets avec `npx wrangler secret put NOTIFICATION_EMAIL` et `npx wrangler secret put RESEND_FROM`, afin que les adresses ne soient pas publiées dans GitHub. Le lien audio et la cover sont stockés comme URL; aucun fichier n’est transféré. Le type Free est conservé dans les demandes, mais ne génère pas de texte Auto R2 tant que ses règles n’ont pas été définies.
 
 ## API
 
